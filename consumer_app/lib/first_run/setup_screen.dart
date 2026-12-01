@@ -1,0 +1,82 @@
+import 'package:flutter/material.dart';
+import '../design/journal_components.dart';
+import '../design/journal_theme.dart';
+import 'first_run_controller.dart';
+
+class FirstJournalSetup extends StatefulWidget {
+  const FirstJournalSetup({super.key, required this.onCreate, required this.onBack});
+  final ValueChanged<FirstJournalRequest> onCreate;
+  final VoidCallback onBack;
+  @override
+  State<FirstJournalSetup> createState() => _FirstJournalSetupState();
+}
+class _FirstJournalSetupState extends State<FirstJournalSetup> {
+  final _form = GlobalKey<FormState>();
+  final _name = TextEditingController(text: 'My Journal');
+  final _display = TextEditingController();
+  JournalAppearance _appearance = JournalAppearance.system;
+  JournalCover _cover = JournalCover.sage;
+  bool _submitting = false;
+  void _submit() {
+    if (_submitting || !_form.currentState!.validate()) return;
+    setState(() => _submitting = true);
+    widget.onCreate(FirstJournalRequest(journalName: _name.text.trim(),
+      displayName: _display.text.trim(), appearance: _appearance, cover: _cover));
+  }
+  @override
+  void dispose() {
+    _name.dispose();
+    _display.dispose();
+    super.dispose();
+  }
+  @override
+  Widget build(BuildContext context) {
+    final p = JournalPalette.of(context);
+    return Scaffold(appBar: AppBar(leading: IconButton(
+      tooltip: 'Back', onPressed: _submitting ? null : widget.onBack,
+      icon: const Icon(Icons.arrow_back))),
+      body: JournalPage(maxWidth: 520, child: Form(key: _form, child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text('Make it yours', style: Theme.of(context).textTheme.headlineLarge),
+          const SizedBox(height: 12),
+          Text('A little personalization, or start with the defaults.',
+            style: JournalTheme.reading(context)),
+          const SizedBox(height: 28),
+          TextFormField(controller: _display, maxLength: 80,
+            decoration: const InputDecoration(labelText: 'Your name (optional)'),
+            textInputAction: TextInputAction.next),
+          const SizedBox(height: 12),
+          TextFormField(controller: _name, maxLength: 80,
+            decoration: const InputDecoration(labelText: 'First journal name'),
+            validator: (v) => v == null || v.trim().isEmpty ? 'Give your journal a name.' : null),
+          const SizedBox(height: 24),
+          Text('Journal cover', style: Theme.of(context).textTheme.titleLarge),
+          const SizedBox(height: 10),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            for (final c in JournalCover.values)
+              ChoiceChip(label: Text(switch (c) {
+                JournalCover.sage => 'Sage', JournalCover.clay => 'Clay',
+                JournalCover.linen => 'Linen', JournalCover.slate => 'Slate',
+              }), selected: _cover == c, onSelected: (_) => setState(() => _cover = c)),
+          ]),
+          const SizedBox(height: 24),
+          Text('Appearance', style: Theme.of(context).textTheme.titleLarge),
+          const SizedBox(height: 10),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            for (final a in JournalAppearance.values)
+              ChoiceChip(label: Text(switch (a) {
+                JournalAppearance.system => 'System', JournalAppearance.light => 'Light',
+                JournalAppearance.dark => 'Dark',
+              }), selected: _appearance == a,
+                onSelected: (_) => setState(() => _appearance = a)),
+          ]),
+          const SizedBox(height: 24),
+          Text('Your journal starts on this device. Keep a separate backup before relying on it for important memories.',
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: p.secondary)),
+          const SizedBox(height: 24),
+          JournalAction(label: 'Create my journal', onPressed: _submitting ? null : _submit),
+        ],
+      ))),
+    );
+  }
+}
