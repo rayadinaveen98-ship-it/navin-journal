@@ -87,6 +87,37 @@ void main() {
     expect(await worker.historyCount(id), 1);
   });
 
+  test('consumer memory date persists and rejects stale changes', () async {
+    final journal = await worker.createJournal('Memory Dates');
+    final session = await worker.startSession(journalId: journal, debounce: const Duration(days: 1));
+    session.controller.update(title: originalTitle, body: originalBody);
+    await session.save();
+    final id = (await session.persistedEntryId())!;
+    expect(await session.closeSafely(), isTrue);
+    final date = DateTime.utc(2020, 6, 15).millisecondsSinceEpoch;
+    await worker.changeConsumerEntry(entryId: id, journalId: journal,
+      expectedVersion: 1, operation: 'event_date', eventAtMs: date);
+    expect((await worker.readEntry(id))!['eventAtMs'], date);
+    expect((await worker.readEntry(id))!['body'], originalBody);
+    expect((await worker.readRevisions(id)).single['eventAtMs'], isNull);
+    await expectLater(worker.changeConsumerEntry(entryId: id, journalId: journal,
+      expectedVersion: 1, operation: 'event_date'), throwsA(isA<DraftConflict>()));
+    await worker.close();
+    worker = await JournalEditorWorker.open(dbPath, key: key);
+    expect((await worker.readEntry(id))!['eventAtMs'], date);
+    final editor = await worker.startSession(journalId: journal, existingEntryId: id,
+      debounce: const Duration(days: 1));
+    editor.controller.update(title: originalTitle, body: revisedBody);
+    await editor.save();
+    expect(editor.indicator.phase, SavePhase.saved);
+    expect(await editor.closeSafely(), isTrue);
+    expect((await worker.readEntry(id))!['eventAtMs'], date);
+    await worker.changeConsumerEntry(entryId: id, journalId: journal,
+      expectedVersion: 3, operation: 'event_date');
+    expect((await worker.readEntry(id))!['eventAtMs'], isNull);
+    expect(await worker.historyCount(id), 3);
+  });
+
   test('two simultaneous editor sessions reject a stale second edit', () async {
     final journal = await worker.createJournal('Entries');
     final created = await worker.startSession(

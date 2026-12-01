@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:navin_journal_autosave_spike/draft_autosave.dart';
 import '../design/journal_theme.dart';
 import 'conflict_review.dart';
+import 'text_structure.dart';
 
 /// User-entered non-sensitive QA text only until privacy/recovery clearance.
 /// A single editor owns one session. All saves use its acknowledged controller.
@@ -21,6 +22,7 @@ class WritingStudio extends StatefulWidget {
 class _WritingStudioState extends State<WritingStudio> with WidgetsBindingObserver {
   late final TextEditingController _title, _body;
   final _bodyFocus = FocusNode();
+  final _bodyUndo = UndoHistoryController();
   bool _working = false, _canLeave = false;
   String? _message;
   Future<void>? _background;
@@ -131,6 +133,35 @@ class _WritingStudioState extends State<WritingStudio> with WidgetsBindingObserv
     }
   }
 
+  bool get _toolsEnabled => !_working && !_canLeave && !_draft.isComposing &&
+    !(widget.conflictReview?.attempted ?? false);
+
+  void _structure(TextStructure type) {
+    if (!_toolsEnabled) return;
+    final value = structureLines(_body.value, type);
+    if (value == null) return;
+    _bodyFocus.requestFocus();
+    _body.value = value;
+  }
+
+  Widget _tools() => ValueListenableBuilder<UndoHistoryValue>(
+    valueListenable: _bodyUndo,
+    builder: (context, history, _) => SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        IconButton(tooltip: 'Undo body edit', onPressed: _toolsEnabled && history.canUndo
+          ? () { _bodyFocus.requestFocus(); _bodyUndo.undo(); } : null, icon: const Icon(Icons.undo)),
+        IconButton(tooltip: 'Redo body edit', onPressed: _toolsEnabled && history.canRedo
+          ? () { _bodyFocus.requestFocus(); _bodyUndo.redo(); } : null, icon: const Icon(Icons.redo)),
+        IconButton(tooltip: 'Bullet list (plain text)', onPressed: _toolsEnabled && _body.selection.isValid
+          ? () => _structure(TextStructure.bullet) : null, icon: const Icon(Icons.format_list_bulleted)),
+        IconButton(tooltip: 'Numbered list (plain text)', onPressed: _toolsEnabled && _body.selection.isValid
+          ? () => _structure(TextStructure.numbered) : null, icon: const Icon(Icons.format_list_numbered)),
+        IconButton(tooltip: 'Quote (plain text)', onPressed: _toolsEnabled && _body.selection.isValid
+          ? () => _structure(TextStructure.quote) : null, icon: const Icon(Icons.format_quote)),
+      ]),
+    ));
+
   String _label(SaveIndicator s) {
     if (_draft.isComposing) return 'Typing · composition in progress';
     return switch (s.phase) {
@@ -152,6 +183,7 @@ class _WritingStudioState extends State<WritingStudio> with WidgetsBindingObserv
     _title.dispose();
     _body.dispose();
     _bodyFocus.dispose();
+    _bodyUndo.dispose();
     super.dispose();
   }
 
@@ -200,7 +232,8 @@ class _WritingStudioState extends State<WritingStudio> with WidgetsBindingObserv
                   filled: false, border: InputBorder.none, enabledBorder: InputBorder.none,
                   focusedBorder: InputBorder.none, contentPadding: EdgeInsets.zero)),
               const SizedBox(height: 12),
-              TextField(key: const ValueKey('entry-body'), controller: _body,
+              _tools(),
+              TextField(key: const ValueKey('entry-body'), controller: _body, undoController: _bodyUndo,
                 focusNode: _bodyFocus, readOnly: _working || (widget.conflictReview?.attempted ?? false), autofocus: _draft.draft.isBlank,
                 keyboardType: TextInputType.multiline, textCapitalization: TextCapitalization.sentences,
                 maxLines: null, minLines: 8, style: JournalTheme.reading(context),

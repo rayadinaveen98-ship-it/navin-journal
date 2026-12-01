@@ -7,7 +7,7 @@ Consumer QA editor compares newest source and local draft, stacks phone panels a
 ## Remaining approved scope (not new features)
 - UX01: bundle licensed approved fonts with Telugu coverage, launcher assets, cover art, actual light/dark screenshots and accessibility.
 - UX02/03/07: durable encrypted profile name/photo, covers/default journal, setup appearance, settings for language/reminder/writing preferences; account provider decision separate. No fake account routes.
-- UX04: rich blocks/formatting, media, tags, optional mood/event date, undo/redo and recovery of unacknowledged drafts. Verify schema and archive compatibility first. Writer session cleanup and background IME safety.
+- UX04: true rich blocks/formatting, media, tags, mood and recovery of unacknowledged drafts. Plain-text lists/quotes, body undo/redo and saved-entry memory-date editing staged; test execution pending. Verify schema and archive compatibility first. Writer session cleanup and background IME safety.
 - UX05: entry move UI, cover/reorder/default.
 - UX06: gallery/favorites/tag filters, performance/pagination and calendar polish.
 - UX08: biometric/app lock, interrupted recovery continuation, readable export and safe permanent deletion; archive scalability and migration/security review. Fresh restore is no-clobber only, not active merge/replacement.

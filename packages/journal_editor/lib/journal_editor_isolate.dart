@@ -277,12 +277,13 @@ class JournalEditorWorker implements DraftCommitPort {
   Future<void> changeConsumerEntry({
     required String entryId, required String journalId,
     required int expectedVersion, required String operation,
-    String? destinationJournalId, int? revision,
+    String? destinationJournalId, int? revision, int? eventAtMs,
   }) async {
     await _send('consumer_change_entry', {
       'entryId': entryId, 'journalId': journalId,
       'expectedVersion': expectedVersion, 'operation': operation,
       'destinationJournalId': destinationJournalId, 'revision': revision,
+      'eventAtMs': eventAtMs,
     });
   }
 
@@ -725,6 +726,14 @@ Future<void> _editorStorageWorker(List<Object> args) async {
               vault.editEntry(id: entryId, expectedVersion: expected, journalId: destination,
                 title: old['title'] as String, body: old['body'] as String,
                 eventAtMs: old['eventAtMs'] as int?);
+            } else if (op == 'event_date') {
+              final event = message['eventAtMs'] as int?;
+              if (event != null && (event < -62135596800000 || event > 253402300799999)) {
+                throw const JournalUnavailable();
+              }
+              vault.editEntry(id: entryId, expectedVersion: expected, journalId: source,
+                title: old['title'] as String, body: old['body'] as String,
+                eventAtMs: event);
             } else if (op == 'restore_revision') {
               final revision = vault.listRevisions(entryId).singleWhere(
                 (r) => r['version'] == message['revision'],
