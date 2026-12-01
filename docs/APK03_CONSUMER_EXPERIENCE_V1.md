@@ -1,0 +1,38 @@
+# APK 03 — Consumer Experience V1
+**Approved milestone:** founder approval in project conversation, 1 December 2026. **Status:** UX-00 source consolidation in progress; all consumer features below are targets, not delivered. This is the sole active milestone on the consumer integration branch; historical roadmap remains evidence. No production/private-data clearance, release or main merge is approved.
+
+## Outcome and scope
+A first genuinely usable Android phone/tablet journal: first launch to unrestricted non-sensitive QA writing, real local persistence, reading, organization, discovery and independently verified recovery. No diagnostic controls, sample-only entry restriction, dummy account screens or fake success. Keep local-first, pure journaling. Freeze scope: no AI, social, subscriptions, advanced memory experiments, real-time sync or new platforms. Do not provision paid infrastructure. Optional real identity provider and any cost require separate approval; omit unavailable account routes, preserve full offline use. Authentication is distinct from vault encryption and recovery. Consumer name remains provisional.
+
+## Source baseline and integration policy
+- Main baseline: 2bb5029210a2610fafc24ccf1a3a5e4e1c1988de, unchanged.
+- Candidate parent: PR #31 exact head 24e0881d9ccea8ce70cc609bfc433be494d7b6a5; 8 historical CI workflows passed Nov 17, not evidence for the new branch.
+- Git comparisons show #25, #28, #29 and #30 are ancestors of #31. #27 diverges but codec and test blobs match exactly; restore its missing dedicated workflow. #26 diverges and contains two design RFCs; preserve their exact text and original approval caveats. Do not merge each PR independently or close them yet.
+- Existing preview_app is diagnostic; keep entrypoints and test harnesses separate from a dedicated consumer entrypoint. Retain Flutter/Dart, encrypted SQLite, Android Keystore, storage worker and recovery components. Do not bypass safety restrictions in the diagnostic app or reuse its storage as a consumer vault. Review migration/format policy before enabling real data.
+- Preserve A Still Pages + C Memory Atelier, B Midnight Archive, approved Folded Page and DESIGN_SYSTEM_V1 tokens. No new art direction without approval.
+
+## Stages and acceptance
+| Phase | Deliverables and exit criteria | State |
+| --- | --- | --- |
+| UX-00 | Reconcile ancestry, verify copied code/test blobs, preserve missing workflow/RFCs, record active roadmap, audit consumer seams and release gates. | Source consolidation; audit pending |
+| UX-01 | Shared theme, typography, icons, responsive components, launch mark, motion/reduced motion; real light/dark parity. | Pending |
+| UX-02 | Folded Page first-launch animation; welcome, local start, restore, skip/replay onboarding, persistent setup; actual signup/signin/reset only if separately approved and integrated. | Pending |
+| UX-03 | Consumer shell, Today, four destinations, avatar/profile, persistent setup and preferences; returning launch bypasses onboarding; no implicit vault overwrite. | Pending |
+| UX-04 | Earliest real vertical slice: blank free-text entry, optional title, durable save, close/reopen/edit, Telugu IME, error/retry, revisions, draft safety. Then supported rich formatting, tags, optional mood/date, photos/audio, focus and undo/redo; all persist and roundtrip. | Pending |
+| UX-05 | Multiple independent journals, cover/name/reorder/default, archive/Trash, move/restore, Reader, revision history; all real storage. | Pending |
+| UX-06 | Timeline/calendar/gallery, on-this-day, favorites, English/Telugu local search and filters; true empty states. | Pending |
+| UX-07 | Editable local profile, actual stats, organized Settings, theme/typography/language/accessibility, optional reminder, replay tour/help/about; no false account actions. | Pending |
+| UX-08 | App lock/protected previews; V3 backup/export/verify/restore with separate key, legacy V2 compatibility, conflict review, readable export, safe deletion; no silent overwrite. Independent security and migration review. | Pending |
+| UX-09 | Native phone/tablet portrait/landscape, split browsing, centered editor, keyboard/IME, TalkBack, 200% text, reduced motion and real visual review in both themes. | Pending |
+| UX-10 | End-to-end first write/read/edit/search/restore; fault injection, Android lifecycle, privacy, accessibility, performance, migration and regressions on exact candidate. | Pending |
+| UX-11 | One consolidated APK 03 QA artifact, checksum, test guide, founder phone/tablet feedback; fix defects before any stable/release approval. | Pending |
+
+## Delivery gates
+- Source-first staging; targeted tests for risky storage/security changes; consolidated CI after staged scope, no APK per minor change. Retry only failed jobs when safe. Historical checks are not fresh checks.
+- No visible inert controls or fake sample data. Offline first write target <60 s, editor open <500 ms and settled autosave <1 s under normal conditions (targets, not measurements). All acknowledged data survives tested lifecycle; no promise that uncommitted typing survives arbitrary kill.
+- Validate rich text/media schema, secure attachment staging, encrypted indexes/caches/temporary files, no content in telemetry; lossless archive roundtrip and clean reinstall; distinguish local save from backup. Retained recovery keys and conflict receipts must be handled safely.
+- Phone/tablet physical acceptance and independent security review are open. QA build may accept user-entered non-sensitive test text after core safety checks; no real private diaries or consumer beta until clearance. Never describe diagnostic APK as finished consumer product.
+- No signed production release, merge to main, provider purchase or irreversible data operation without separate decision.
+
+## Change log
+2026-12-01: Founder approved Consumer Experience V1 after reporting APK 02 cannot accept free writing and feels diagnostic. Established candidate branch from exact E5 parent; reconciled historical PR ancestry and copied missing RFCs and codec workflow without editing executable app code. Next: inspect consumer seams and explicit acceptance matrix; then shared design system and early first-write vertical slice.
