@@ -10,8 +10,9 @@ import 'setup_screen.dart';
 /// Never mount this with an in-memory adapter in a consumer build.
 class FirstRunGate extends StatefulWidget {
   const FirstRunGate({super.key, required this.controller, required this.home,
-    this.locked, this.recovery, this.onRestore, this.onSignUp, this.onSignIn});
+    this.locked, this.recovery, this.onRestore, this.onSignUp, this.onSignIn, this.allowPersonalization = true});
   final FirstRunController controller;
+  final bool allowPersonalization;
   final WidgetBuilder home;
   final WidgetBuilder? locked, recovery;
   final VoidCallback? onRestore, onSignUp, onSignIn;
@@ -58,7 +59,7 @@ class _FirstRunGateState extends State<FirstRunGate> {
           return PopScope(canPop: false, onPopInvokedWithResult: (didPop, _) {
             if (!didPop) c.backToWelcome();
           }, child: FirstJournalSetup(onCreate: (r) => unawaited(c.create(r)),
-            onBack: c.backToWelcome));
+            onBack: c.backToWelcome, allowPersonalization: widget.allowPersonalization));
         case FirstRunStage.home:
           return widget.home(context);
         case FirstRunStage.locked:

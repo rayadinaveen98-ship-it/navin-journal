@@ -18,7 +18,7 @@ class FirstJournalRequest {
   final JournalCover cover;
 
   bool get valid => journalName.trim().isNotEmpty &&
-      journalName.trim().length <= 80 && displayName.trim().length <= 80;
+      journalName.trim().runes.length <= 48 && displayName.trim().length <= 80;
 }
 
 /// Implementation must recheck absence within an exclusive create operation,

@@ -18,12 +18,13 @@ enum JournalDestination {
 class JournalNavigation extends StatelessWidget {
   const JournalNavigation({super.key, required this.selected,
     required this.onSelected, required this.child, this.onWrite,
-    this.hideNavigation = false});
+    this.hideNavigation = false, this.available = JournalDestination.values});
   final JournalDestination selected;
   final ValueChanged<JournalDestination> onSelected;
   final Widget child;
   final VoidCallback? onWrite;
   final bool hideNavigation;
+  final List<JournalDestination> available;
 
   @override
   Widget build(BuildContext context) {
@@ -34,14 +35,14 @@ class JournalNavigation extends StatelessWidget {
         return Column(children: [
           Expanded(child: child),
           SafeArea(top: false, child: _CompactNavigation(
-            selected: selected, onSelected: onSelected)),
+            selected: selected, onSelected: onSelected, available: available)),
         ]);
       }
       return Row(children: [
         SafeArea(right: false, child: SizedBox(
           width: layout == JournalLayout.expanded ? 196 : 100,
           child: _SideNavigation(selected: selected, onSelected: onSelected,
-            onWrite: onWrite, expanded: layout == JournalLayout.expanded),
+            onWrite: onWrite, available: available, expanded: layout == JournalLayout.expanded),
         )),
         Expanded(child: child),
       ]);
@@ -50,9 +51,10 @@ class JournalNavigation extends StatelessWidget {
 }
 
 class _CompactNavigation extends StatelessWidget {
-  const _CompactNavigation({required this.selected, required this.onSelected});
+  const _CompactNavigation({required this.selected, required this.onSelected, required this.available});
   final JournalDestination selected;
   final ValueChanged<JournalDestination> onSelected;
+  final List<JournalDestination> available;
   @override
   Widget build(BuildContext context) {
     final p = JournalPalette.of(context);
@@ -61,7 +63,7 @@ class _CompactNavigation extends StatelessWidget {
       decoration: BoxDecoration(color: p.paper,
         border: Border(top: BorderSide(color: p.stroke))),
       child: Row(children: [
-        for (final item in JournalDestination.values)
+        for (final item in available)
           Expanded(child: _DestinationButton(item: item,
             selected: item == selected, onTap: () => onSelected(item),
             vertical: true, showLabel: !large)),
@@ -72,11 +74,12 @@ class _CompactNavigation extends StatelessWidget {
 
 class _SideNavigation extends StatelessWidget {
   const _SideNavigation({required this.selected, required this.onSelected,
-    required this.onWrite, required this.expanded});
+    required this.onWrite, required this.expanded, required this.available});
   final JournalDestination selected;
   final ValueChanged<JournalDestination> onSelected;
   final VoidCallback? onWrite;
   final bool expanded;
+  final List<JournalDestination> available;
   @override
   Widget build(BuildContext context) {
     final p = JournalPalette.of(context);
@@ -86,7 +89,7 @@ class _SideNavigation extends StatelessWidget {
       child: ListView(padding: const EdgeInsets.all(12), children: [
         const Center(child: FoldedPage(size: 42)),
         const SizedBox(height: 24),
-        for (final item in JournalDestination.values)
+        for (final item in available)
           Padding(padding: const EdgeInsets.only(bottom: 6),
             child: _DestinationButton(item: item, selected: item == selected,
               onTap: () => onSelected(item), vertical: !expanded)),

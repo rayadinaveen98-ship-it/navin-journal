@@ -1,5 +1,5 @@
 # APK 03 — Consumer Experience V1
-**Approved milestone:** founder approval in project conversation, 1 December 2026. **Status:** UX-00 source handoff complete; UX-01 design source staging in progress; UX-02 onboarding/setup/router source staged; native integration pending; all consumer features below are targets, not delivered. This is the sole active milestone on the consumer integration branch; historical roadmap remains evidence. No production/private-data clearance, release or main merge is approved.
+**Approved milestone:** founder approval in project conversation, 1 December 2026. **Status:** UX-00 source handoff complete; UX-01 design source staging in progress; UX-02 onboarding/setup/router source staged; native integration started; UX-03 partial source staged; all consumer features below are targets, not delivered. This is the sole active milestone on the consumer integration branch; historical roadmap remains evidence. No production/private-data clearance, release or main merge is approved.
 
 ## Outcome and scope
 A first genuinely usable Android phone/tablet journal: first launch to unrestricted non-sensitive QA writing, real local persistence, reading, organization, discovery and independently verified recovery. No diagnostic controls, sample-only entry restriction, dummy account screens or fake success. Keep local-first, pure journaling. Freeze scope: no AI, social, subscriptions, advanced memory experiments, real-time sync or new platforms. Do not provision paid infrastructure. Optional real identity provider and any cost require separate approval; omit unavailable account routes, preserve full offline use. Authentication is distinct from vault encryption and recovery. Consumer name remains provisional.
@@ -16,8 +16,8 @@ A first genuinely usable Android phone/tablet journal: first launch to unrestric
 | --- | --- | --- |
 | UX-00 | Reconcile ancestry, verify copied code/test blobs, preserve missing workflow/RFCs, record active roadmap, audit consumer seams and release gates. | Source handoff complete; runtime gates open |
 | UX-01 | Shared theme, typography, icons, responsive components, launch mark, motion/reduced motion; real light/dark parity. | Theme, brand and navigation staged; fonts and QA open |
-| UX-02 | Folded Page first-launch animation; welcome, local start, restore, skip/replay onboarding, persistent setup; actual signup/signin/reset only if separately approved and integrated. | Welcome/tour/setup/router staged; real storage integration pending |
-| UX-03 | Consumer shell, Today, four destinations, avatar/profile, persistent setup and preferences; returning launch bypasses onboarding; no implicit vault overwrite. | Pending |
+| UX-02 | Folded Page first-launch animation; welcome, local start, restore, skip/replay onboarding, persistent setup; actual signup/signin/reset only if separately approved and integrated. | First journal adapter staged; durable personalization and native QA pending |
+| UX-03 | Consumer shell, Today, four destinations, avatar/profile, persistent setup and preferences; returning launch bypasses onboarding; no implicit vault overwrite. | Native adapter and Today/Journals staged; build and remaining UI pending |
 | UX-04 | Earliest real vertical slice: blank free-text entry, optional title, durable save, close/reopen/edit, Telugu IME, error/retry, revisions, draft safety. Then supported rich formatting, tags, optional mood/date, photos/audio, focus and undo/redo; all persist and roundtrip. | Pending |
 | UX-05 | Multiple independent journals, cover/name/reorder/default, archive/Trash, move/restore, Reader, revision history; all real storage. | Pending |
 | UX-06 | Timeline/calendar/gallery, on-this-day, favorites, English/Telugu local search and filters; true empty states. | Pending |
@@ -42,3 +42,5 @@ A first genuinely usable Android phone/tablet journal: first launch to unrestric
 2026-12-01: staged approved Folded Page light/dark artwork and motion, responsive navigation, welcome presentation and callback tests. See [UX01/02 handoff](APK03_UX01_UX02_HANDOFF.md). No tests executed or APK built; font assets and startup integration remain open.
 
 2026-12-01: staged first-run controller, onboarding, setup, gate and controller tests. See [UX-02 handoff](APK03_UX02_FIRST_RUN.md). No native first-run service, persistent setup, tests or APK yet.
+
+2026-12-01: UX-03 consumer entrypoint, separate native host, encrypted first-journal adapter and real catalog reads staged. See [UX-03 native shell](APK03_UX03_NATIVE_SHELL.md). No build or tests executed. Next: actual free-writing and reader slice.

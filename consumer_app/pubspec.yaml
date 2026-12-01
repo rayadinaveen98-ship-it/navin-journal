@@ -3,12 +3,27 @@ description: Navin Journal APK 03 consumer source, not a released application.
 publish_to: none
 version: 0.3.0+1
 environment:
-  sdk: '>=3.5.0 <4.0.0'
+  sdk: '>=3.10.0 <4.0.0'
 dependencies:
   flutter:
     sdk: flutter
+  navin_journal_editor:
+    path: ../packages/journal_editor
+  navin_journal_bridge_probe:
+    path: ../spikes/flutter_bridge_probe
+  navin_journal_encrypted_spike:
+    path: ../spikes/encrypted_store
+  navin_journal_key_lifecycle_spike:
+    path: ../spikes/key_lifecycle
+  navin_journal_autosave_spike:
+    path: ../spikes/autosave_coordinator
 dev_dependencies:
   flutter_test:
     sdk: flutter
 flutter:
   uses-material-design: true
+
+hooks:
+  user_defines:
+    sqlite3:
+      source: sqlite3mc
