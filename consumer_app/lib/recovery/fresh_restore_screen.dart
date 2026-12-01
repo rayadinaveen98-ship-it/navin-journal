@@ -1,14 +1,13 @@
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
-import '../data/consumer_vault.dart';
 import '../design/journal_components.dart';
 import '../design/journal_theme.dart';
 import 'backup_service.dart';
 
 /// Fresh installation only. No active-vault import/merge/reset.
 class FreshRestoreScreen extends StatefulWidget {
-  const FreshRestoreScreen({super.key, required this.vault, required this.documents});
-  final ConsumerVault vault;
+  const FreshRestoreScreen({super.key, required this.restore, required this.documents});
+  final Future<void> Function(Uint8List,String) restore;
   final BackupDocuments documents;
   @override State<FreshRestoreScreen> createState() => _FreshRestoreScreenState();
 }
@@ -36,7 +35,7 @@ class _FreshRestoreScreenState extends State<FreshRestoreScreen> {
       }
       if (!mounted) return;
       setState(() => _attempted = true);
-      await widget.vault.restoreFresh(bytes, _key.text.trim());
+      await widget.restore(bytes, _key.text.trim());
       if (mounted) {
         _key.clear();
         setState(() => _busy = false);

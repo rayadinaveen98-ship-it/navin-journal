@@ -5,6 +5,10 @@ import '../design/journal_theme.dart';
 import '../first_run/first_run_controller.dart';
 import '../first_run/first_run_gate.dart';
 import '../settings/local_preferences.dart';
+import '../recovery/backup_service.dart';
+import '../recovery/backup_screen.dart';
+import '../recovery/fresh_restore_screen.dart';
+import '../recovery/metadata_backup_service.dart';
 import 'metadata_consumer_home.dart';
 
 /// Explicit QA-only app host. Never selected in a release build or switched
@@ -35,7 +39,8 @@ class _MetadataConsumerAppState extends State<MetadataConsumerApp>{
         return MediaQuery(data:media.copyWith(disableAnimations:media.disableAnimations||_preferences.value.reduceMotion),child:child!);
       },
       home:FirstRunGate(controller:_controller,allowPersonalization:true,allowAppearance:false,
-        // V4 restore and recovery callbacks withheld until device-envelope
-        // publication is connected. Do not offer legacy V3 on schema 3.
-        home:(context)=>MetadataConsumerHome(worker:_vault.worker,preferences:_preferences))));
+        restorePage:(_)=>FreshRestoreScreen(restore:_vault.restoreFresh,documents:AndroidBackupDocuments()),
+        home:(context)=>MetadataConsumerHome(worker:_vault.worker,preferences:_preferences,
+          openBackup:(ctx) async {await Navigator.push(ctx,MaterialPageRoute(builder:(_)=>BackupScreen(
+            service:MetadataBackupService(_vault.worker,AndroidBackupDocuments()))));}))));
 }

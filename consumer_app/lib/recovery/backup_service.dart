@@ -9,9 +9,11 @@ import 'package:navin_journal_recovery_archive_spike/recovery_archive.dart';
 
 class ArchiveCheck {
   const ArchiveCheck({required this.journals, required this.entries,
-    required this.revisions, required this.attachments, required this.restorationTested});
+    required this.revisions, required this.attachments, required this.restorationTested,
+    this.authenticatedFormat = 'V2', this.unknownProvenance = true});
   final int journals, entries, revisions, attachments;
-  final bool restorationTested;
+  final bool restorationTested, unknownProvenance;
+  final String authenticatedFormat;
 }
 
 abstract interface class BackupDocuments {
@@ -37,7 +39,12 @@ class AndroidBackupDocuments implements BackupDocuments {
 }
 
 /// QA-only: no activation, no merging, no private-data clearance.
-class BackupService {
+abstract interface class JournalBackupService {
+  Future<FictionalArchiveExportReceipt?> export();
+  Future<ArchiveCheck?> verify(String keyText);
+}
+
+class BackupService implements JournalBackupService {
   BackupService(this.worker, this.documents);
   final JournalEditorWorker worker;
   final BackupDocuments documents;

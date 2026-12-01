@@ -1,4 +1,8 @@
 import 'dart:io';
+import 'dart:typed_data';
+import 'package:navin_journal_core/native_restore_publisher.dart';
+import 'package:navin_journal_editor/metadata_recovery_worker.dart';
+import 'package:navin_journal_recovery_archive_spike/recovery_archive.dart';
 import 'package:flutter/services.dart';
 import 'package:navin_journal_bridge_probe/android_key_bridge.dart';
 import 'package:navin_journal_editor/metadata_storage_worker.dart';
@@ -72,7 +76,10 @@ class MetadataConsumerVault implements FirstRunPort {
   Directory _active(Directory root)=>Directory(root.path+'/consumer-vault-v1');
   File _reservation(Directory root)=>File(root.path+'/consumer-metadata-creation-v3');
   File _marker(Directory dir)=>File(dir.path+'/ready-v3');
-  String _db(Directory dir)=>dir.path+'/journal.sqlite3';
+  Directory _candidate(Directory root)=>Directory(root.path+'/consumer-metadata-restore-candidate-v3');
+  File _restoreReservation(Directory root)=>File(root.path+'/consumer-metadata-restore-reservation-v3');
+  Future<bool> _restorePending(Directory root) async=>!await _absent(_candidate(root).path)||!await _absent(_restoreReservation(root).path);
+  String _db(Directory dir,{bool restored=false})=>dir.path+(restored?'/vault':'')+'/journal.sqlite3';
   KeyEnvelopeCoordinator _keys(Directory dir)=>KeyEnvelopeCoordinator(
     envelopeFile:File(dir.path+'/envelope.json'),protector:_protector);
   Future<bool> _legacyRecoveryPending(Directory root) async =>
@@ -81,6 +88,21 @@ class MetadataConsumerVault implements FirstRunPort {
 
   Future<bool> _validLayout(Directory dir) async{
     if(await _type(dir.path)!=FileSystemEntityType.directory)return false;
+    if(await _type(dir.path+'/vault')==FileSystemEntityType.directory){
+      if(!await NativeRestorePublisher.isFictionalActivationReady(dir)||
+         await _type(dir.path+'/envelope.json')!=FileSystemEntityType.file)return false;
+      const top={'vault','envelope.json',NativeRestorePublisher.fictionalActivationMarker};
+      await for(final child in dir.list(followLinks:false)){
+        final name=child.path.split(Platform.pathSeparator).last;
+        if(!top.contains(name)||await _type(child.path)!=(name=='vault'?FileSystemEntityType.directory:FileSystemEntityType.file))return false;
+      }
+      const nested={'journal.sqlite3','journal.sqlite3-wal','journal.sqlite3-shm',NativeRestorePublisher.markerName};
+      if(await _type(_db(dir,restored:true))!=FileSystemEntityType.file)return false;
+      await for(final child in Directory(dir.path+'/vault').list(followLinks:false)){
+        if(!nested.contains(child.path.split(Platform.pathSeparator).last)||await _type(child.path)!=FileSystemEntityType.file)return false;
+      }
+      return true;
+    }
     final marker=_marker(dir);
     if(await _type(marker.path)!=FileSystemEntityType.file||
        await marker.length()!=1||await marker.readAsString()!='3'||
@@ -95,10 +117,12 @@ class MetadataConsumerVault implements FirstRunPort {
   }
 
   Future<MetadataStorageWorker> _open(Directory dir) async{
-    final raw=await _keys(dir).unlock(databasePath:_db(dir));
+    final restored=await _type(dir.path+'/vault')==FileSystemEntityType.directory;
+    final path=_db(dir,restored:restored);
+    final raw=await _keys(dir).unlock(databasePath:path);
     try{
       final key=TestVaultKey.fromBytes(raw);
-      try{return await MetadataStorageWorker.open(_db(dir),key:key);}
+      try{return await MetadataStorageWorker.open(path,key:key);}
       finally{key.destroy();}
     }finally{raw.fillRange(0,raw.length,0);}
   }
@@ -114,7 +138,7 @@ class MetadataConsumerVault implements FirstRunPort {
     final dir=_active(root);
     if(await _legacyRecoveryPending(root))return VaultPresence.recoveryPending;
     if(await _absent(dir.path)){
-      if(!await _absent(_reservation(root).path))return VaultPresence.recoveryPending;
+      if(!await _absent(_reservation(root).path)||await _restorePending(root))return VaultPresence.recoveryPending;
       return _worker==null?VaultPresence.absent:VaultPresence.inconsistent;
     }
     if(!await _validLayout(dir))return VaultPresence.inconsistent;
@@ -139,7 +163,7 @@ class MetadataConsumerVault implements FirstRunPort {
     if(!request.valid||request.appearance!=JournalAppearance.system)throw ArgumentError('Unsupported setup');
     final dir=_active(root), reservation=_reservation(root);
     if(_worker!=null||!await _absent(dir.path)||!await _absent(reservation.path)||
-       await _legacyRecoveryPending(root))throw StateError('Existing or interrupted vault');
+       await _legacyRecoveryPending(root)||await _restorePending(root))throw StateError('Existing or interrupted vault');
     await reservation.create(exclusive:true);
     await reservation.writeAsString('metadata-creation-approved-v3',flush:true);
     if(!await _absent(dir.path))throw StateError('Vault already present');
@@ -177,6 +201,49 @@ class MetadataConsumerVault implements FirstRunPort {
       // Reservation remains as evidence. Valid active layout takes precedence.
     }finally{await opened?.close();}
   });
+
+  /// Fresh-install only. Authentication precedes reservations and key creation.
+  /// A failed publication retains evidence; never overwrite or auto-reset.
+  Future<void> restoreFresh(Uint8List archive,String keyText)=>_exclusive((root) async{
+    final dir=_active(root),candidate=_candidate(root),reservation=_restoreReservation(root);
+    if(_worker!=null||!await _absent(dir.path)||!await _absent(_reservation(root).path)||
+       await _legacyRecoveryPending(root)||await _restorePending(root))throw StateError('Existing or interrupted vault');
+    final key=RecoveryKey.parse(keyText.trim());
+    MetadataStorageWorker? opened;
+    try{
+      final report=await MetadataRecoveryWorker.authenticate(archive,key);
+      if(!report.writable)throw StateError('No writable journal in archive');
+      await reservation.create(exclusive:true);
+      await reservation.writeAsString('metadata-restore-approved-v3',flush:true);
+      await candidate.create();
+      final nested=Directory(candidate.path+'/vault');
+      final path=_db(candidate,restored:true);
+      final raw=await _keys(candidate).initialize(databasePath:path);
+      try{
+        final dbKey=TestVaultKey.fromBytes(raw);
+        try{await MetadataRecoveryWorker.restore(archive,key,dbKey,nested);}
+        finally{dbKey.destroy();}
+      }finally{raw.fillRange(0,raw.length,0);}
+      await _compareRestored(candidate,archive,key);
+      await NativeRestorePublisher().activateApprovedFictionalCandidate(candidate:candidate,
+        activeDestination:dir,exclusiveActivationReservation:reservation);
+      if(!await _validLayout(dir))throw StateError('Unexpected restored layout');
+      await _compareRestored(dir,archive,key);
+      opened=await _open(dir);
+      await _verify(opened);
+      _worker=opened;opened=null;
+    }finally{
+      try{await opened?.close();}finally{key.destroy();}
+    }
+  });
+  Future<void> _compareRestored(Directory dir,Uint8List archive,RecoveryKey key) async{
+    final raw=await _keys(dir).unlock(databasePath:_db(dir,restored:true));
+    try{
+      final dbKey=TestVaultKey.fromBytes(raw);
+      try{await MetadataRecoveryWorker.compare(archive,key,dbKey,Directory(dir.path+'/vault'));}
+      finally{dbKey.destroy();}
+    }finally{raw.fillRange(0,raw.length,0);}
+  }
 
   Future<void> close() async{
     if(_busy||(_worker?.busy??false))throw StateError('Journal busy');

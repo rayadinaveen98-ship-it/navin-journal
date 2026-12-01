@@ -5,7 +5,7 @@ import 'backup_service.dart';
 
 class BackupScreen extends StatefulWidget {
   const BackupScreen({super.key, required this.service});
-  final BackupService service;
+  final JournalBackupService service;
   @override State<BackupScreen> createState() => _BackupScreenState();
 }
 class _BackupScreenState extends State<BackupScreen> {
@@ -103,7 +103,7 @@ class _BackupScreenState extends State<BackupScreen> {
           }, child: const Text('Discard key')),
         ])),
         if (_report != null) JournalSurface(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Text(_report!.restorationTested ? 'Separate recovery test passed' : 'Legacy archive authenticated',
+          Text(_report!.restorationTested ? 'Separate recovery test passed' : _report!.authenticatedFormat + ' archive authenticated',
             style: Theme.of(context).textTheme.titleLarge),
           const SizedBox(height: 12),
           Text('${_report!.journals} journals · ${_report!.entries} entries'),
@@ -111,7 +111,7 @@ class _BackupScreenState extends State<BackupScreen> {
           const SizedBox(height: 12),
           Text(_report!.restorationTested
             ? 'A separate temporary encrypted vault was reopened and checked, then removed. Your active journal was not replaced.'
-            : 'V2 content authenticated. This is not a recovery test and does not verify conflict-copy provenance.'),
+            : 'Archive authenticated. This is not a recovery test.' + (_report!.unknownProvenance ? ' Historical conflict-copy provenance is unknown.' : '')),
         ])),
       ])),
     ));

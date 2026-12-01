@@ -92,3 +92,5 @@ A first genuinely usable Android phone/tablet journal: first launch to unrestric
 2026-12-01: connected metadata consumer first-run and Today/Library/Memories/Discover/Profile source via explicit QA define, workflow debug build target updated, two projection tests authored. No QA request marker, CI or APK run. Existing vault unchanged.
 
 2026-12-01: pre-QA save safety and Unicode validation source corrections staged, three regression tests authored. No CI request or APK.
+
+2026-12-01: V4 manual backup, verification, and fresh restore routes connected in metadata QA shell; source only, no runtime verification or APK.

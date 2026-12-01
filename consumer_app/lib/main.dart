@@ -51,7 +51,7 @@ class _NavinJournalAppState extends State<NavinJournalApp> {
       return MediaQuery(data: media.copyWith(disableAnimations: media.disableAnimations || _preferences.value.reduceMotion), child: child!);
     },
     home: FirstRunGate(controller: _controller, allowPersonalization: false,
-      restorePage: (_) => FreshRestoreScreen(vault: _vault, documents: AndroidBackupDocuments()),
+      restorePage: (_) => FreshRestoreScreen(restore: _vault.restoreFresh, documents: AndroidBackupDocuments()),
       home: (context) => ConsumerHome(worker: _vault.worker, preferences: _preferences)),
   ));
 }
