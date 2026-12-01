@@ -1,5 +1,5 @@
 # APK 03 — Consumer Experience V1
-**Approved milestone:** founder approval in project conversation, 1 December 2026. **Status:** UX-00 source handoff complete; UX-01 design source staging in progress; all consumer features below are targets, not delivered. This is the sole active milestone on the consumer integration branch; historical roadmap remains evidence. No production/private-data clearance, release or main merge is approved.
+**Approved milestone:** founder approval in project conversation, 1 December 2026. **Status:** UX-00 source handoff complete; UX-01 design source staging in progress; UX-02 welcome presentation started; all consumer features below are targets, not delivered. This is the sole active milestone on the consumer integration branch; historical roadmap remains evidence. No production/private-data clearance, release or main merge is approved.
 
 ## Outcome and scope
 A first genuinely usable Android phone/tablet journal: first launch to unrestricted non-sensitive QA writing, real local persistence, reading, organization, discovery and independently verified recovery. No diagnostic controls, sample-only entry restriction, dummy account screens or fake success. Keep local-first, pure journaling. Freeze scope: no AI, social, subscriptions, advanced memory experiments, real-time sync or new platforms. Do not provision paid infrastructure. Optional real identity provider and any cost require separate approval; omit unavailable account routes, preserve full offline use. Authentication is distinct from vault encryption and recovery. Consumer name remains provisional.
@@ -15,8 +15,8 @@ A first genuinely usable Android phone/tablet journal: first launch to unrestric
 | Phase | Deliverables and exit criteria | State |
 | --- | --- | --- |
 | UX-00 | Reconcile ancestry, verify copied code/test blobs, preserve missing workflow/RFCs, record active roadmap, audit consumer seams and release gates. | Source handoff complete; runtime gates open |
-| UX-01 | Shared theme, typography, icons, responsive components, launch mark, motion/reduced motion; real light/dark parity. | Partial source staged; tests unrun |
-| UX-02 | Folded Page first-launch animation; welcome, local start, restore, skip/replay onboarding, persistent setup; actual signup/signin/reset only if separately approved and integrated. | Pending |
+| UX-01 | Shared theme, typography, icons, responsive components, launch mark, motion/reduced motion; real light/dark parity. | Theme, brand and navigation staged; fonts and QA open |
+| UX-02 | Folded Page first-launch animation; welcome, local start, restore, skip/replay onboarding, persistent setup; actual signup/signin/reset only if separately approved and integrated. | Welcome presentation staged; routing/setup pending |
 | UX-03 | Consumer shell, Today, four destinations, avatar/profile, persistent setup and preferences; returning launch bypasses onboarding; no implicit vault overwrite. | Pending |
 | UX-04 | Earliest real vertical slice: blank free-text entry, optional title, durable save, close/reopen/edit, Telugu IME, error/retry, revisions, draft safety. Then supported rich formatting, tags, optional mood/date, photos/audio, focus and undo/redo; all persist and roundtrip. | Pending |
 | UX-05 | Multiple independent journals, cover/name/reorder/default, archive/Trash, move/restore, Reader, revision history; all real storage. | Pending |
@@ -38,3 +38,5 @@ A first genuinely usable Android phone/tablet journal: first launch to unrestric
 2026-12-01: Founder approved Consumer Experience V1 after reporting APK 02 cannot accept free writing and feels diagnostic. Established candidate branch from exact E5 parent; reconciled historical PR ancestry and copied missing RFCs and codec workflow without editing executable app code. Next: inspect consumer seams and explicit acceptance matrix; then shared design system and early first-write vertical slice.
 
 2026-12-01: UX-00 architecture handoff completed at source-planning level. See [consumer architecture](APK03_CONSUMER_ARCHITECTURE.md). UX-01 reusable Flutter design package and test source staged; fonts/branding/navigation/visual QA pending. No application runtime or APK delivered, tests not executed.
+
+2026-12-01: staged approved Folded Page light/dark artwork and motion, responsive navigation, welcome presentation and callback tests. See [UX01/02 handoff](APK03_UX01_UX02_HANDOFF.md). No tests executed or APK built; font assets and startup integration remain open.
