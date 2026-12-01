@@ -26,3 +26,5 @@ Build/analyze harness staged; prioritize critical storage checks before expandin
 2026-12-01: fixture entry/journal lifecycle and conflict-copy metadata preservation staged; full V4 restore and consumer integration pending. Tests not executed.
 
 2026-12-01: V4 fixture export and no-clobber restore source staged; consumer worker bridge, device key custody, activation and UI remain pending. Tests not executed.
+
+2026-12-01: isolated metadata worker bridge and regression cases staged; live consumer remains schema 2. Session autosave, key-envelope activation, V4 restore UI and metadata screens still open.

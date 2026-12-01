@@ -1,0 +1,236 @@
+/// Isolated prepared schema-3 QA storage bridge. No automatic migration,
+/// no active consumer activation. Host must exclusively own fixture vault.
+library;
+
+import 'dart:async';
+import 'dart:isolate';
+import 'dart:typed_data';
+import 'package:navin_journal_core/journal_vault.dart';
+import 'package:navin_journal_encrypted_spike/encrypted_journal_spike.dart';
+import 'package:navin_journal_recovery_archive_spike/recovery_archive.dart';
+
+class MetadataWorkerUnavailable implements Exception {
+  const MetadataWorkerUnavailable();
+  @override String toString() => 'MetadataWorkerUnavailable';
+}
+class MetadataWorkerConflict implements Exception {
+  const MetadataWorkerConflict();
+  @override String toString() => 'MetadataWorkerConflict';
+}
+class MetadataWorkerUnknownAcknowledgement implements Exception {
+  const MetadataWorkerUnknownAcknowledgement();
+  @override String toString() => 'MetadataWorkerUnknownAcknowledgement';
+}
+
+/// One in-flight command, no automatic retries. A timeout poisons the
+/// connection. Close waits for the worker to finish before reopening.
+class MetadataStorageWorker {
+  final SendPort _commands;
+  final ReceivePort _exitPort;
+  final Future<void> _exited;
+  bool _busy = false, _closed = false, _poisoned = false;
+  MetadataStorageWorker._(this._commands, this._exitPort, this._exited);
+  bool get requiresReopen => _poisoned;
+  bool get busy => _busy;
+
+  static Future<MetadataStorageWorker> open(String path, {required TestVaultKey key}) async {
+    final hex = key.hex;
+    final raw = Uint8List.fromList(List.generate(32,
+      (i) => int.parse(hex.substring(i*2,i*2+2), radix:16)));
+    final material = TransferableTypedData.fromList([raw]);
+    raw.fillRange(0,raw.length,0);
+    final ready = ReceivePort(), exit = ReceivePort();
+    final exited = exit.first.then<void>((_) {});
+    Isolate? isolate;
+    try {
+      isolate = await Isolate.spawn(_metadataLoop, [ready.sendPort,path,material],
+        onExit:exit.sendPort, errorsAreFatal:true);
+      final result = await Future.any<Object?>([
+        ready.first, exited.then<Object?>((_) => null),
+      ]).timeout(const Duration(seconds:60));
+      if (result is! SendPort) throw const MetadataWorkerUnavailable();
+      return MetadataStorageWorker._(result,exit,exited);
+    } catch (_) {
+      // Startup performs reads only, not migration or mutation.
+      isolate?.kill(priority:Isolate.immediate);
+      exit.close();
+      throw const MetadataWorkerUnavailable();
+    } finally { ready.close(); }
+  }
+
+  Future<Object?> _call(String action, Map<String,Object?> fields) async {
+    if (_closed || _poisoned || _busy) throw const MetadataWorkerUnavailable();
+    _busy = true;
+    final reply = ReceivePort();
+    try {
+      _commands.send([reply.sendPort,action,fields]);
+      final result = await Future.any<Object?>([
+        reply.first,_exited.then<Object?>((_) => null),
+      ]).timeout(const Duration(seconds:60));
+      if (result is! Map) {
+        _poisoned = true;
+        throw const MetadataWorkerUnknownAcknowledgement();
+      }
+      if (result['ok'] == true) return result['value'];
+      if (result['code'] == 'conflict') throw const MetadataWorkerConflict();
+      // A storage failure is not an assertion that no commit occurred.
+      _poisoned = true;
+      throw const MetadataWorkerUnknownAcknowledgement();
+    } on TimeoutException {
+      _poisoned = true;
+      throw const MetadataWorkerUnknownAcknowledgement();
+    } finally { reply.close(); _busy = false; }
+  }
+
+  Future<Map<String,dynamic>> catalog() async =>
+    Map<String,dynamic>.from(await _call('catalog',{}) as Map);
+  Future<Map<String,dynamic>> entry(String id) async =>
+    Map<String,dynamic>.from(await _call('entry',{'entryId':id}) as Map);
+  Future<int> edit(Map<String,Object?> fields) async =>
+    await _call('edit',fields) as int;
+  Future<void> createEntry(Map<String,Object?> fields) async { await _call('create_entry',fields); }
+  Future<int> changeEntry(Map<String,Object?> fields) async =>
+    await _call('change_entry',fields) as int;
+  Future<String> preserveConflict(Map<String,Object?> fields) async =>
+    await _call('conflict_copy',fields) as String;
+  Future<void> createJournal(Map<String,Object?> fields) async { await _call('create_journal',fields); }
+  Future<void> changeJournal(Map<String,Object?> fields) async { await _call('change_journal',fields); }
+  Future<void> updateProfile({required String expectedName,required String? expectedDefault,
+    required String name,required String? defaultJournalId}) async {
+    await _call('profile',{'expectedName':expectedName,'expectedDefault':expectedDefault,
+      'name':name,'defaultJournalId':defaultJournalId});
+  }
+  Future<void> updateCover({required String journalId,required String expectedCover,required String cover}) async {
+    await _call('cover',{'journalId':journalId,'expectedCover':expectedCover,'cover':cover});
+  }
+  Future<void> reorder({required List<String> expectedOrder,required List<String> newOrder}) async {
+    await _call('reorder',{'expectedOrder':expectedOrder,'newOrder':newOrder});
+  }
+  Future<Uint8List> exportV4(RecoveryKey recoveryKey) async {
+    final bytes = recoveryKey.snapshot();
+    try {
+      final value = await _call('export',{'key':TransferableTypedData.fromList([bytes])});
+      return (value as TransferableTypedData).materialize().asUint8List();
+    } finally { bytes.fillRange(0,bytes.length,0); }
+  }
+  /// A poisoned worker can be closed once the local await has returned.
+  /// Never force-kill a running mutation; wait for its actual exit.
+  Future<void> close() async {
+    if (_closed) { await _exited; return; }
+    if (_busy) throw const MetadataWorkerUnavailable();
+    _closed = true;
+    _commands.send([null,'close',<String,Object?>{}]);
+    await _exited;
+    _exitPort.close();
+  }
+}
+
+Future<void> _metadataLoop(List<Object?> init) async {
+  final ready = init[0] as SendPort;
+  final raw = (init[2] as TransferableTypedData).materialize().asUint8List();
+  TestVaultKey? key;
+  ReceivePort? commands;
+  try {
+    final ownedKey = TestVaultKey.fromBytes(raw);
+    key = ownedKey;
+    raw.fillRange(0,raw.length,0);
+    final store = MetadataFixtureStore(path:init[1] as String,key:ownedKey);
+    await store.read(); // Existing prepared database only.
+    final port = ReceivePort();
+    commands = port;
+    ready.send(port.sendPort);
+    await for (final dynamic request in port) {
+      if (request is! List || request.length != 3) continue;
+      final action = request[1];
+      if (action == 'close') break;
+      final reply = request[0];
+      if (reply is! SendPort) continue;
+      try {
+        final data = Map<String,Object?>.from(request[2] as Map);
+        final result = await _dispatchMetadata(store,action as String,data);
+        reply.send({'ok':true,'value':result});
+      } on JournalConflict {
+        reply.send({'ok':false,'code':'conflict'});
+      } catch (_) {
+        reply.send({'ok':false,'code':'storage'});
+      }
+    }
+  } catch (_) { ready.send(null); }
+  finally { raw.fillRange(0,raw.length,0); key?.destroy(); commands?.close(); }
+}
+
+Future<Object?> _dispatchMetadata(MetadataFixtureStore s,String action,Map<String,Object?> d) async {
+  String str(String k) => d[k] as String;
+  int number(String k) => d[k] as int;
+  List<String> strings(String k) => List<String>.from(d[k] as List);
+  List<Map<String,dynamic>> spans() => [
+    for(final item in d['spans'] as List) Map<String,dynamic>.from(item as Map),
+  ];
+  switch (action) {
+    case 'catalog':
+      final state = await s.read();
+      final entries = state['entries'] as List;
+      final versions = {for (final e in entries) e['id']:e['version']};
+      return {'journals':state['journals'],'journalPresentation':state['journalPresentation'],
+        'profile':state['profile'],'entries':[
+          for(final e in entries) Map<String,dynamic>.from(e as Map)..remove('body'),
+        ],'annotations':[
+          for(final a in state['annotations'] as List)
+            if(versions[a['entryId']]==a['version'])
+              Map<String,dynamic>.from(a as Map)..remove('spans'),
+        ]};
+    case 'entry':
+      final state = await s.read();
+      final id = str('entryId');
+      final entry = (state['entries'] as List).singleWhere((e)=>e['id']==id);
+      return {'entry':entry,'revisions':(state['revisions'] as List).where((r)=>r['entryId']==id).toList(),
+        'annotations':(state['annotations'] as List).where((a)=>a['entryId']==id).toList(),
+        'receipts':(state['conflictCopyReceipts'] as List).where((r)=>r['sourceEntryId']==id||r['copyEntryId']==id).toList()};
+    case 'edit':
+      return s.editEntry(entryId:str('entryId'),expectedVersion:number('expectedVersion'),
+        title:str('title'),body:str('body'),eventAtMs:d['eventAtMs'] as int?,
+        mood:d['mood'] as String?,tags:strings('tags'),favorite:d['favorite'] as bool,spans:spans());
+    case 'create_entry':
+      await s.createEntry(entryId:str('entryId'),journalId:str('journalId'),
+        title:str('title'),body:str('body'),eventAtMs:d['eventAtMs'] as int?,
+        mood:d['mood'] as String?,tags:strings('tags'),favorite:d['favorite'] as bool,spans:spans());
+      return null;
+    case 'change_entry':
+      return s.changeEntry(entryId:str('entryId'),expectedVersion:number('expectedVersion'),
+        operation:str('operation'),destinationJournalId:d['destinationJournalId'] as String?,revision:d['revision'] as int?);
+    case 'conflict_copy':
+      return s.preserveConflictCopy(operationId:str('operationId'),sourceEntryId:str('sourceEntryId'),
+        journalId:str('journalId'),expectedOriginalVersion:number('expectedOriginalVersion'),
+        competingVersion:number('competingVersion'),title:str('title'),body:str('body'),eventAtMs:d['eventAtMs'] as int?,
+        mood:d['mood'] as String?,tags:strings('tags'),favorite:d['favorite'] as bool,spans:spans());
+    case 'create_journal':
+      await s.createJournal(journalId:str('journalId'),name:str('name'),cover:str('cover'));
+      return null;
+    case 'change_journal':
+      await s.changeJournal(journalId:str('journalId'),expectedName:str('expectedName'),
+        expectedArchived:d['expectedArchived'] as bool,expectedDeletedAtMs:d['expectedDeletedAtMs'] as int?,
+        operation:str('operation'),name:d['name'] as String?);
+      return null;
+    case 'profile':
+      await s.updateProfile(expectedName:str('expectedName'),expectedDefault:d['expectedDefault'] as String?,
+        name:str('name'),defaultJournalId:d['defaultJournalId'] as String?);
+      return null;
+    case 'cover':
+      await s.updateCover(journalId:str('journalId'),expectedCover:str('expectedCover'),cover:str('cover'));
+      return null;
+    case 'reorder':
+      await s.reorder(expectedOrder:strings('expectedOrder'),newOrder:strings('newOrder'));
+      return null;
+    case 'export':
+      final raw = (d['key'] as TransferableTypedData).materialize().asUint8List();
+      RecoveryKey? key;
+      try {
+        final ownedKey = RecoveryKey.fromBytes(raw);
+        key = ownedKey;
+        final archive = await s.exportV4(ownedKey);
+        try { return TransferableTypedData.fromList([archive]); }
+        finally { archive.fillRange(0,archive.length,0); }
+      } finally { raw.fillRange(0,raw.length,0); key?.destroy(); }
+    default: throw const MetadataWorkerUnavailable();
+  }
+}

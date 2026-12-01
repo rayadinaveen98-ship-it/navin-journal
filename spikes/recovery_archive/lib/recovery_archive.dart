@@ -28,6 +28,15 @@ class RecoveryKey {
 
   RecoveryKey._(this._bytes);
 
+  /// Copies a 32-byte key transferred between trusted QA storage isolates.
+  /// The caller remains responsible for wiping its own source buffer.
+  factory RecoveryKey.fromBytes(List<int> bytes) {
+    if (bytes.length != 32 || bytes.any((b) => b < 0 || b > 255)) {
+      throw const ArchiveRejected();
+    }
+    return RecoveryKey._(Uint8List.fromList(bytes));
+  }
+
   factory RecoveryKey.random() {
     final rng = Random.secure();
     return RecoveryKey._(Uint8List.fromList(
