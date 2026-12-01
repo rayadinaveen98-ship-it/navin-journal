@@ -66,3 +66,5 @@ A first genuinely usable Android phone/tablet journal: first launch to unrestric
 2026-12-01: isolated proposed V4 metadata snapshot contract, strict validation and authenticated legacy conversion staged. See [metadata contract](APK03_METADATA_V4_CONTRACT.md). No migration, integration, tests or build executed.
 
 2026-12-01: V4 authenticated archive codec source and compatibility/tamper test source staged. No live migration, consumer integration, CI or APK execution.
+
+2026-12-01: schema-3 fixture migration source staged; normal consumer paths remain schema 2. No live migration, tests or APK executed.

@@ -25,6 +25,9 @@ import 'package:navin_journal_recovery_archive_spike/product_encrypted_archive.d
 import 'package:navin_journal_recovery_archive_spike/product_snapshot.dart';
 import 'package:navin_journal_recovery_archive_spike/recovery_archive.dart';
 import 'package:sqlite3/sqlite3.dart';
+import 'package:navin_journal_recovery_archive_spike/product_snapshot_v4.dart';
+
+part 'metadata_migration.dart';
 
 class JournalConflict implements Exception {
   const JournalConflict();
@@ -96,6 +99,7 @@ class JournalVault {
 
   void _ensureOpen() {
     if (_closed) throw StateError('Journal vault closed');
+    if (_db.userVersion == MetadataMigration.preparedVersion) throw const JournalUnavailable();
   }
 
   void close() {
@@ -108,6 +112,7 @@ class JournalVault {
     _ensureOpen();
     _db.execute('BEGIN IMMEDIATE');
     try {
+      _ensureOpen();
       body();
       _db.execute('COMMIT');
     } catch (_) {
@@ -772,6 +777,7 @@ class JournalVault {
     _ensureOpen();
     _db.execute('BEGIN');
     try {
+      _ensureOpen();
       // Establish the WAL read snapshot *before* evaluating provenance.
       // A concurrent conflict-copy commit cannot sneak between this check
       // and the exported journal/entry rows.
@@ -811,6 +817,7 @@ class JournalVault {
     _ensureOpen();
     _db.execute('BEGIN');
     try {
+      _ensureOpen();
       final journals = _db.select('SELECT * FROM journals ORDER BY id')
           .map(_journal).toList(growable: false);
       onAfterJournals?.call();
