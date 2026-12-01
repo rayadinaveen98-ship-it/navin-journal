@@ -1,0 +1,16 @@
+# APK03 scope reconciliation — 2026-12-01
+Source staged only, no consumer compilation or tests yet. Do not declare any phase runtime complete based on source counts.
+
+## Latest conflict slice
+Consumer QA editor compares newest source and local draft, stacks phone panels and uses side-by-side at sufficient width. One copy operation per existing session, existing encrypted operation-ID receipt; verifies exact copied title/body, source/version/operation ID and journal scope by readback. Unknown acknowledgement only rechecks receipt, not a new write. Freeze draft after attempted copy so snapshot cannot drift. Explicit close only after receipt/content verification; original controller does not report a saved original. If receipt absent, source unavailable, or copy changed, editor remains blocked. No process-death recovery of unsaved text. Targeted tests required for lost ACK, copy mismatch, stale source, IME and reopening. Shared autosave change additive; diagnostic UI unchanged.
+
+## Remaining approved scope (not new features)
+- UX01: bundle licensed approved fonts with Telugu coverage, launcher assets, cover art, actual light/dark screenshots and accessibility.
+- UX02/03/07: durable encrypted profile name/photo, covers/default journal, setup appearance, settings for language/reminder/writing preferences; account provider decision separate. No fake account routes.
+- UX04: rich blocks/formatting, media, tags, optional mood/event date, undo/redo and recovery of unacknowledged drafts. Verify schema and archive compatibility first. Writer session cleanup and background IME safety.
+- UX05: entry move UI, cover/reorder/default.
+- UX06: gallery/favorites/tag filters, performance/pagination and calendar polish.
+- UX08: biometric/app lock, interrupted recovery continuation, readable export and safe permanent deletion; archive scalability and migration/security review. Fresh restore is no-clobber only, not active merge/replacement.
+- UX09/10/11: native build harness, static/compile checks, targeted storage tests, device layouts/visual QA, exact-candidate integrated checks, consolidated APK and physical founder feedback.
+
+Prioritize build/analyze harness and critical storage checks before expanding schema. Do not promote or distribute private-data build without gates. Keep scope frozen; if optional features must be deferred, founder approval required.

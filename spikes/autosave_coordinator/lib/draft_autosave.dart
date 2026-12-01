@@ -307,6 +307,20 @@ class DraftAutosaveController {
     return true;
   }
 
+  /// QA-only reconciliation boundary. The caller must independently verify
+  /// a durable conflict receipt and the separate page's exact text before
+  /// invoking this method. Never marks the original as saved.
+  bool closeAfterVerifiedSeparateCopy(DraftContent verifiedSnapshot) {
+    if (_closed || !_conflictLatched || _composing ||
+        _activeFlush != null || verifiedSnapshot.isBlank || _content != verifiedSnapshot) {
+      return false;
+    }
+    _closed = true;
+    _timer?.cancel();
+    _timer = null;
+    return true;
+  }
+
   /// Test-only teardown without saving. Never call as a production "Save".
   void abandonFictionalTestDraft() {
     _timer?.cancel();
