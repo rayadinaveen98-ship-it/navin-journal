@@ -86,3 +86,5 @@ A first genuinely usable Android phone/tablet journal: first launch to unrestric
 2026-12-01: journal customization and reader source staged with catalog projection tests. No main switch, runtime tests or APK.
 
 2026-12-01: real metadata discovery and memory browsing source staged with bounded query response and tests; no active main switch, CI or APK.
+
+2026-12-01: encrypted profile/default journal and existing display preference integration source staged, tests authored. Main entrypoint unchanged; no CI or APK.

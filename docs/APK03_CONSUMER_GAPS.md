@@ -38,3 +38,5 @@ Build/analyze harness staged; prioritize critical storage checks before expandin
 2026-12-01: metadata library, cover/order/default controls, journal/page lifecycle and rich reader/history source staged. Main shell integration, worker reopen flow and QA pending.
 
 2026-12-01: metadata Memories, Favorites and Discover worker query and screen source staged. Gallery, performance, shell activation and QA pending.
+
+2026-12-01: metadata profile and settings source staged. V4 consumer backup/restore and shell switch pending; no new authentication scope, no profile photo/biometric/delete implementation.
