@@ -5,6 +5,7 @@ library;
 import 'dart:async';
 import 'dart:isolate';
 import 'dart:typed_data';
+import 'metadata_discovery_query.dart';
 import 'package:navin_journal_core/journal_vault.dart';
 import 'package:navin_journal_encrypted_spike/encrypted_journal_spike.dart';
 import 'package:navin_journal_recovery_archive_spike/recovery_archive.dart';
@@ -84,6 +85,8 @@ class MetadataStorageWorker {
 
   Future<Map<String,dynamic>> catalog() async =>
     Map<String,dynamic>.from(await _call('catalog',{}) as Map);
+  Future<Map<String,dynamic>> discover(Map<String,Object?> filters) async =>
+    Map<String,dynamic>.from(await _call('discover',filters) as Map);
   Future<Map<String,dynamic>> entry(String id) async =>
     Map<String,dynamic>.from(await _call('entry',{'entryId':id}) as Map);
   Future<int> edit(Map<String,Object?> fields) async =>
@@ -179,6 +182,12 @@ Future<Object?> _dispatchMetadata(MetadataFixtureStore s,String action,Map<Strin
             if(versions[a['entryId']]==a['version'])
               Map<String,dynamic>.from(a as Map)..remove('spans'),
         ]};
+    case 'discover':
+      return queryMetadataDiscovery(await s.read(),query:d['query'] as String? ?? '',
+        journalId:d['journalId'] as String?,mood:d['mood'] as String?,tag:d['tag'] as String?,
+        favoritesOnly:d['favoritesOnly']==true,fromMs:d['fromMs'] as int?,beforeMs:d['beforeMs'] as int?,
+        anniversaryMonth:d['anniversaryMonth'] as int?,anniversaryDay:d['anniversaryDay'] as int?,
+        beforeYear:d['beforeYear'] as int?,offset:d['offset'] as int? ?? 0,limit:d['limit'] as int? ?? 30);
     case 'entry':
       final state = await s.read();
       final id = str('entryId');

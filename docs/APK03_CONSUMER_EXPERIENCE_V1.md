@@ -84,3 +84,5 @@ A first genuinely usable Android phone/tablet journal: first launch to unrestric
 2026-12-01: actual metadata editor UI and formatting controller staged with unit test source; no active shell switch, CI, APK or runtime verification.
 
 2026-12-01: journal customization and reader source staged with catalog projection tests. No main switch, runtime tests or APK.
+
+2026-12-01: real metadata discovery and memory browsing source staged with bounded query response and tests; no active main switch, CI or APK.

@@ -36,3 +36,5 @@ Build/analyze harness staged; prioritize critical storage checks before expandin
 2026-12-01: advanced metadata Writing Studio screen and route source staged; main shell not yet selecting it. Formatting transforms and actual native editor interaction, reconciliation, media, V4 consumer restore and QA remain open.
 
 2026-12-01: metadata library, cover/order/default controls, journal/page lifecycle and rich reader/history source staged. Main shell integration, worker reopen flow and QA pending.
+
+2026-12-01: metadata Memories, Favorites and Discover worker query and screen source staged. Gallery, performance, shell activation and QA pending.
