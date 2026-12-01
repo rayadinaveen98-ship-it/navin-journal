@@ -32,7 +32,10 @@ class DraftContent {
 class CommitReceipt {
   final String entryId;
   final int version;
-  const CommitReceipt(this.entryId, this.version);
+  /// True only when the storage transaction verified the complete supplied
+  /// payload already matches the requested existing version.
+  final bool verifiedUnchanged;
+  const CommitReceipt(this.entryId, this.version, {this.verifiedUnchanged = false});
 }
 
 class DraftConflict implements Exception {
@@ -229,7 +232,9 @@ class DraftAutosaveController {
     _timer = null;
     final active = _activeFlush;
     if (active != null) return active;
-    if (_conflictLatched) return Future<void>.value();
+    if (_conflictLatched || (_content.metadata != null && _composing)) {
+      return Future<void>.value();
+    }
     final work = _drain();
     _activeFlush = work;
     return work.whenComplete(() {
@@ -241,7 +246,7 @@ class DraftAutosaveController {
     while (!_closed) {
       // A prior conflict is terminal for this session until deliberate
       // external reconciliation. Never infer a safe expectedVersion.
-      if (_conflictLatched) return;
+      if (_conflictLatched || (_content.metadata != null && _composing)) return;
       if (_content == _committed) {
         _acknowledged = _revision;
         _publish(_version > 0 ? SavePhase.saved : SavePhase.pristine);
@@ -263,7 +268,10 @@ class DraftAutosaveController {
           expectedVersion: expected,
           content: snapshot,
         );
-        if (receipt.entryId != entryId || receipt.version <= expected) {
+        final verifiedNoop = _content.metadata != null && expected > 0 &&
+            receipt.verifiedUnchanged && receipt.version == expected;
+        if (receipt.entryId != entryId ||
+            (receipt.verifiedUnchanged ? !verifiedNoop : receipt.version <= expected)) {
           throw StateError('Storage commit returned an invalid receipt');
         }
         _version = receipt.version;

@@ -42,3 +42,5 @@ Build/analyze harness staged; prioritize critical storage checks before expandin
 2026-12-01: metadata profile and settings source staged. V4 consumer backup/restore and shell switch pending; no new authentication scope, no profile photo/biometric/delete implementation.
 
 2026-12-01: unified schema-3 consumer shell and explicit debug build selection staged; default main remains schema 2. No V4 device restore, lock, media, migration or runtime certification. Theme chosen in Settings rather than unsupported setup selection.
+
+2026-12-01: targeted source audit fixed metadata autosave in-flight IME guard, verified no-op acknowledgement contract and Unicode input limits. Remaining full compiler/analyzer, device and runtime verification pending. V4 consumer recovery still disconnected.

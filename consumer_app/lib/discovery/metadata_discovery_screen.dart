@@ -67,6 +67,10 @@ class _MetadataDiscoveryScreenState extends State<MetadataDiscoveryScreen>{
       while(mounted){
         final revision=_generation;
         final filters=_filters();
+        if(widget.discover&&_query.text.runes.length>256){
+          if(mounted)setState((){_loading=false;_failed=true;_result=null;});
+          break;
+        }
         try{
           final next=await widget.worker.discover(filters);
           if(!mounted)return;
@@ -195,7 +199,7 @@ class _MetadataDiscoveryScreenState extends State<MetadataDiscoveryScreen>{
     const SizedBox(height:20),
     if(_loading)const Center(child:CircularProgressIndicator())
     else if(_failed)JournalMessage(icon:Icons.error_outline,title:'Could not read memories',
-      description:widget.worker.requiresReopen?'Reopen the vault before continuing.':'No journal data was changed.',
+      description:widget.discover&&_query.text.runes.length>256?'Shorten the search to 256 Unicode characters.':widget.worker.requiresReopen?'Reopen the vault before continuing.':'No journal data was changed.',
       isError:true,actionLabel:'Retry',onAction:widget.worker.requiresReopen?null:()=>_invalidate())
     else if(_result!=null)_results(_result!),
   ]));

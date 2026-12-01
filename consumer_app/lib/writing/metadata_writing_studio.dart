@@ -86,7 +86,8 @@ class _MetadataWritingStudioState extends State<MetadataWritingStudio> with Widg
     bool composing(TextEditingController c)=>c.value.composing.isValid&&!c.value.composing.isCollapsed;
     _ime=composing(_title)||composing(_body);
     final next=_capture();
-    _invalid=!_hasText&&(_session.indicator.databaseVersion>0||_mood!=null||_tags.isNotEmpty||_favorite||_date!=null);
+    _invalid=_title.text.runes.length>100000||_body.text.runes.length>100000||_body.spans.length>2048||
+      (!_hasText&&(_session.indicator.databaseVersion>0||_mood!=null||_tags.isNotEmpty||_favorite||_date!=null));
     if((_ime||_invalid)&&!_session.isComposing)_session.startComposition();
     if(!_invalid){
       if(!_ime&&next.content!=_last.content){
@@ -140,7 +141,7 @@ class _MetadataWritingStudioState extends State<MetadataWritingStudio> with Widg
       actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel')),
         FilledButton(onPressed:()=>Navigator.pop(ctx,input.trim()),child:const Text('Add'))]));
     if(!mounted||chosen==null||chosen.isEmpty||!_tools)return;
-    if(chosen.runes.any((r)=>r<32||r==127)||_tags.any((t)=>t.toLowerCase()==chosen.toLowerCase())){
+    if(chosen.runes.length>48||chosen.runes.any((r)=>r<32||r==127)||_tags.any((t)=>t.toLowerCase()==chosen.toLowerCase())){
       setState(()=>_error='Choose a unique tag without control characters.');return;
     }
     _tags=[..._tags,chosen];_changed();
@@ -156,7 +157,7 @@ class _MetadataWritingStudioState extends State<MetadataWritingStudio> with Widg
   }
   Future<void> _save({bool close=false}) async{
     if(!_editable)return;
-    if(_ime||_invalid){setState(()=>_error='Finish typing and keep at least some text in the page.');return;}
+    if(_ime||_invalid){setState(()=>_error='Finish typing, keep some text in the page, and stay within the writing limits.');return;}
     setState((){_saving=true;_error=null;});
     try{
       if(close){
@@ -178,7 +179,7 @@ class _MetadataWritingStudioState extends State<MetadataWritingStudio> with Widg
     }
   }
   String _status(){
-    if(_invalid)return 'Page needs text · not saved';
+    if(_invalid)return 'Page is empty or exceeds a writing limit · not saved';
     if(_ime)return 'Typing…';
     if(_session.requiresReconciliation)return 'Save unconfirmed · recovery required';
     return _session.indicator.accessibleLabel;
