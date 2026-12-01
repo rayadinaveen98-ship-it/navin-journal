@@ -1,0 +1,9 @@
+# Navin Journal consumer source — APK 03
+
+Separate package for the approved Consumer Experience V1 milestone. It contains reusable design source, not an installable app yet. No main.dart, Android package, account service, storage or journal screens have been implemented here. APK 01/02 remain diagnostic and must not be repurposed.
+
+Current source: approved palette, Flutter light/dark themes, system serif/sans fallback, responsive breakpoints, accessible minimum-size actions, centered scrollable page, surface, contextual message and reduced-motion helper. The approved Folded Page assets are still in prototype/brand and need native consumer integration. Final fonts, logo motion, covers, icons, actual screenshots and accessibility signoff remain open.
+
+Validation queued: from consumer_app run flutter pub get, flutter analyze and flutter test. Widget test source is staged but not executed. No CI or APK triggered for this slice. Add a dedicated consumer build workflow only at the integrated validation stage.
+
+See docs/APK03_CONSUMER_ARCHITECTURE.md and docs/APK03_CONSUMER_EXPERIENCE_V1.md.
