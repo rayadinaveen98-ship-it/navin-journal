@@ -62,3 +62,5 @@ A first genuinely usable Android phone/tablet journal: first launch to unrestric
 2026-12-01: dedicated Android consumer generation and opt-in QA workflow staged. See [Android QA infrastructure](APK03_ANDROID_QA_INFRASTRUCTURE.md). No request marker, CI execution or APK produced; build/analyze and release gates remain open.
 
 2026-12-01: staged body undo/redo, literal text lists/quotes and version-checked memory date changes on saved entries. Tests authored, not executed. See [advanced writing contract](APK03_ADVANCED_WRITING_CONTRACT.md). No archive schema change or build.
+
+2026-12-01: isolated proposed V4 metadata snapshot contract, strict validation and authenticated legacy conversion staged. See [metadata contract](APK03_METADATA_V4_CONTRACT.md). No migration, integration, tests or build executed.
