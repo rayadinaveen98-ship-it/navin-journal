@@ -5,6 +5,7 @@ version: 0.3.0+1
 environment:
   sdk: '>=3.10.0 <4.0.0'
 dependencies:
+  characters: ^1.4.0
   flutter:
     sdk: flutter
   navin_journal_core:

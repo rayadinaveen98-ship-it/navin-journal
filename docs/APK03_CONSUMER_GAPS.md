@@ -32,3 +32,5 @@ Build/analyze harness staged; prioritize critical storage checks before expandin
 2026-12-01: metadata-aware autosave session and test source staged, local-first scope retained. Consumer activation, rich editor UI, reconciliation and runtime QA pending.
 
 2026-12-01: fresh schema-3 FirstRunPort and background bootstrap staged; no active main.dart switch, existing vault migration, V4 device restore or UI yet.
+
+2026-12-01: advanced metadata Writing Studio screen and route source staged; main shell not yet selecting it. Formatting transforms and actual native editor interaction, reconciliation, media, V4 consumer restore and QA remain open.
