@@ -64,3 +64,5 @@ A first genuinely usable Android phone/tablet journal: first launch to unrestric
 2026-12-01: staged body undo/redo, literal text lists/quotes and version-checked memory date changes on saved entries. Tests authored, not executed. See [advanced writing contract](APK03_ADVANCED_WRITING_CONTRACT.md). No archive schema change or build.
 
 2026-12-01: isolated proposed V4 metadata snapshot contract, strict validation and authenticated legacy conversion staged. See [metadata contract](APK03_METADATA_V4_CONTRACT.md). No migration, integration, tests or build executed.
+
+2026-12-01: V4 authenticated archive codec source and compatibility/tamper test source staged. No live migration, consumer integration, CI or APK execution.

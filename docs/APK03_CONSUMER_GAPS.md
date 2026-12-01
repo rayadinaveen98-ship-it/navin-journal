@@ -16,3 +16,5 @@ Consumer QA editor compares newest source and local draft, stacks phone panels a
 Build/analyze harness staged; prioritize critical storage checks before expanding schema. Do not promote or distribute private-data build without gates. Keep scope frozen; if optional features must be deferred, founder approval required.
 
 2026-12-01: candidate V4 inner snapshot validator and legacy conversion staged; database schema 2 and existing V2/V3 recovery remain unchanged. Rich metadata storage/UI and V4 authenticated outer envelope pending.
+
+2026-12-01: isolated V4 authenticated outer envelope source and test cases staged. Active schema 2/V2/V3 behavior unchanged. Migration and metadata-aware transactions/import remain pending.
