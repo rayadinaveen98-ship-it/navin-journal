@@ -11,6 +11,6 @@ Consumer QA editor compares newest source and local draft, stacks phone panels a
 - UX05: entry move UI, cover/reorder/default.
 - UX06: gallery/favorites/tag filters, performance/pagination and calendar polish.
 - UX08: biometric/app lock, interrupted recovery continuation, readable export and safe permanent deletion; archive scalability and migration/security review. Fresh restore is no-clobber only, not active merge/replacement.
-- UX09/10/11: native build harness, static/compile checks, targeted storage tests, device layouts/visual QA, exact-candidate integrated checks, consolidated APK and physical founder feedback.
+- UX09/10/11: native build harness staged; static/compile checks, targeted storage tests, device layouts/visual QA, exact-candidate integrated checks, consolidated APK and physical founder feedback.
 
-Prioritize build/analyze harness and critical storage checks before expanding schema. Do not promote or distribute private-data build without gates. Keep scope frozen; if optional features must be deferred, founder approval required.
+Build/analyze harness staged; prioritize critical storage checks before expanding schema. Do not promote or distribute private-data build without gates. Keep scope frozen; if optional features must be deferred, founder approval required.
