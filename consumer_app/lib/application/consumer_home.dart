@@ -6,6 +6,8 @@ import '../design/journal_theme.dart';
 import '../writing/editor_route.dart';
 import '../writing/journal_reader.dart';
 import '../library/journal_library.dart';
+import '../discovery/entry_queries.dart';
+import '../discovery/discovery_screens.dart';
 
 /// Real encrypted catalog reads; no seeded entries or fake actions.
 /// Writer and reader use the same encrypted worker; other destinations follow.
@@ -26,9 +28,7 @@ class _ConsumerHomeState extends State<ConsumerHome> {
   Future<_Library> _load() async {
     final journals = (await widget.worker.listJournals())
         .where((j) => j['deletedAtMs'] == null).toList();
-    final active = journals.where((j) => j['archived'] == false).map((j) => j['id']).toSet();
-    final entries = (await widget.worker.listEntries())
-        .where((e) => e['deletedAtMs'] == null && active.contains(e['journalId'])).toList();
+    final entries = visibleEntries(await widget.worker.listEntries(), journals);
     entries.sort((a, b) => (b['updatedAtMs'] as int).compareTo(a['updatedAtMs'] as int));
     return _Library(journals, entries);
   }
@@ -89,7 +89,6 @@ class _ConsumerHomeState extends State<ConsumerHome> {
           icon: const Icon(Icons.refresh))]),
       body: JournalNavigation(
         selected: _destination, onSelected: (v) => setState(() => _destination = v),
-        available: const [JournalDestination.today, JournalDestination.journals],
         child: FutureBuilder<_Library>(future: _library, builder: (context, snapshot) {
           if (snapshot.connectionState != ConnectionState.done) {
             return const Center(child: CircularProgressIndicator());
@@ -103,6 +102,12 @@ class _ConsumerHomeState extends State<ConsumerHome> {
           final data = snapshot.data!;
           final writable = data.journals.where((j) => j['archived'] == false).toList();
           final byId = {for (final j in data.journals) j['id']: j};
+          void openEntry(EntryRow entry) {
+            final journal = byId[entry['journalId']];
+            if (journal != null) _read(entry, journal);
+          }
+          if (_destination == JournalDestination.memories) return MemoriesScreen(entries: data.entries, journals: data.journals, onOpen: openEntry);
+          if (_destination == JournalDestination.discover) return DiscoverScreen(entries: data.entries, journals: data.journals, onOpen: openEntry);
           return JournalPage(child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Text(_destination == JournalDestination.today ? 'A little time for yourself.' : 'Your personal library',
