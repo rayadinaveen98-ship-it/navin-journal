@@ -3,6 +3,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:isolate';
 import 'dart:typed_data';
 import 'metadata_discovery_query.dart';
@@ -89,6 +90,15 @@ class MetadataStorageWorker {
     Map<String,dynamic>.from(await _call('discover',filters) as Map);
   Future<Map<String,dynamic>> entry(String id) async =>
     Map<String,dynamic>.from(await _call('entry',{'entryId':id}) as Map);
+  Future<void> attachMedia({required String id,required String entryId,required int expectedVersion,
+    required String name,required String mime,required Uint8List bytes}) async{
+    await _call('attach_media',{'id':id,'entryId':entryId,'expectedVersion':expectedVersion,
+      'name':name,'mime':mime,'bytes':TransferableTypedData.fromList([bytes])});
+  }
+  Future<Uint8List> readMedia(String entryId,String id) async {
+    final result=await _call('read_media',{'entryId':entryId,'id':id});
+    return (result as TransferableTypedData).materialize().asUint8List();
+  }
   Future<int> edit(Map<String,Object?> fields) async =>
     await _call('edit',fields) as int;
   Future<void> createEntry(Map<String,Object?> fields) async { await _call('create_entry',fields); }
@@ -194,7 +204,23 @@ Future<Object?> _dispatchMetadata(MetadataFixtureStore s,String action,Map<Strin
       final entry = (state['entries'] as List).singleWhere((e)=>e['id']==id);
       return {'entry':entry,'revisions':(state['revisions'] as List).where((r)=>r['entryId']==id).toList(),
         'annotations':(state['annotations'] as List).where((a)=>a['entryId']==id).toList(),
+        'attachments':[for(final a in state['attachments'] as List) if(a['entryId']==id)
+          Map<String,dynamic>.from(a as Map)..remove('data')],
         'receipts':(state['conflictCopyReceipts'] as List).where((r)=>r['sourceEntryId']==id||r['copyEntryId']==id).toList()};
+    case 'attach_media':
+      final bytes=(d['bytes'] as TransferableTypedData).materialize().asUint8List();
+      try{await s.attachMedia(id:str('id'),entryId:str('entryId'),expectedVersion:number('expectedVersion'),
+        name:str('name'),mime:str('mime'),bytes:bytes);return null;}
+      finally{bytes.fillRange(0,bytes.length,0);}
+    case 'read_media':
+      final state=await s.read();
+      final entry=(state['entries'] as List).singleWhere((e)=>e['id']==str('entryId'));
+      final journal=(state['journals'] as List).singleWhere((j)=>j['id']==entry['journalId']);
+      if(entry['deletedAtMs']!=null||journal['deletedAtMs']!=null)throw const JournalUnavailable();
+      final row=(state['attachments'] as List).singleWhere((a)=>a['entryId']==str('entryId')&&a['id']==str('id'));
+      final bytes=base64Decode(row['data'] as String);
+      try{return TransferableTypedData.fromList([bytes]);}
+      finally{bytes.fillRange(0,bytes.length,0);}
     case 'edit':
       return s.editEntry(entryId:str('entryId'),expectedVersion:number('expectedVersion'),
         title:str('title'),body:str('body'),eventAtMs:d['eventAtMs'] as int?,

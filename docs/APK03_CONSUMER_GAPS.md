@@ -48,3 +48,5 @@ Build/analyze harness staged; prioritize critical storage checks before expandin
 2026-12-01: V4 manual export/authentication and fresh device-wrapped restore UI source connected. Existing-vault upgrade/merge, interrupted recovery resumption, native/device verification, cloud and deletion remain open. No CI or APK.
 
 2026-12-01: metadata conflict review/keep-both route staged. Exact current revision, durable copy receipt and full draft metadata readback gate closure. Unknown ACK worker reopen and durable draft after process death remain unresolved. No tests run.
+
+2026-12-01: saved-entry photo/audio import, bounded encrypted attachments, readback, photo preview and memory-only native playback source staged. Editor inline attachments, captions, recording, gallery, deletion, native playback/decoder tests and archive capacity scaling remain open. No runtime tests.

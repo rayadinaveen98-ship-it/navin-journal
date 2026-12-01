@@ -310,6 +310,31 @@ class MetadataFixtureStore {
     db.execute('UPDATE journal_profile SET default_journal_id=NULL WHERE default_journal_id=?',[journalId]);
   });
 
+  /// Attach bytes to a saved entry identity, not a historical text revision.
+  /// Stable caller-supplied ID rejects duplicate insertion; no overwrite.
+  Future<void> attachMedia({required String id,required String entryId,
+    required int expectedVersion,required String name,required String mime,
+    required Uint8List bytes}) async {
+    _checkId(id);
+    const allowed={'image/jpeg','image/png','audio/mpeg','audio/mp4','audio/wav','audio/x-wav','audio/ogg','audio/aac'};
+    if(!allowed.contains(mime)||bytes.isEmpty||bytes.length>ProductSnapshotCodec.maxMediaBytes||
+      name.trim().isEmpty||name=='..'||name=='.'||name.contains('/')||name.contains('\\')||
+      name.runes.length>160||name.runes.any((r)=>r<32||r==127))throw ArgumentError('Unsupported media');
+    final owned=Uint8List.fromList(bytes);
+    try{
+      final digest=base64Encode((await Sha256().hash(owned)).bytes);
+      await _mutate((db,before){
+        final row=_entryRow(db,entryId,expectedVersion);
+        if(row['deleted_at_ms']!=null)throw const JournalUnavailable();
+        _writable(db,row['journal_id'] as String);
+        if(db.select('SELECT id FROM attachments WHERE id=?',[id]).isNotEmpty)throw const JournalConflict();
+        if((before['attachments'] as List).length>=ProductSnapshotCodec.maxAttachments)throw const JournalUnavailable();
+        db.execute('INSERT INTO attachments(id,entry_id,name,mime,bytes,sha256) VALUES(?,?,?,?,?,?)',
+          [id,entryId,name,mime,owned,digest]);
+      });
+    }finally{owned.fillRange(0,owned.length,0);}
+  }
+
   /// Preserve an explicitly supplied losing draft only after checking the
   /// exact competing version. One durable operation receipt, same transaction.
   /// Retries verify the already-created copy; they never create a second one.

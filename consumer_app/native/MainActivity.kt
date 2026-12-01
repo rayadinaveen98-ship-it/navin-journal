@@ -3,6 +3,9 @@ package com.navinjournal.navin_journal_consumer
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import android.graphics.BitmapFactory
+import android.media.MediaDataSource
+import android.media.MediaPlayer
 import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
 import android.os.Handler
@@ -27,12 +30,18 @@ class MainActivity : FlutterActivity() {
     private var storageChannel: MethodChannel? = null
     private var preferencesChannel: MethodChannel? = null
     private var backupChannel: MethodChannel? = null
+    private var mediaChannel: MethodChannel? = null
+    private var audioPlayer: MediaPlayer? = null
+    private var audioSource: MemoryAudio? = null
     private var pendingDocument: MethodChannel.Result? = null
     private var pendingBytes: ByteArray? = null
     private var pendingCode: Int = 0
     private val maxArchive = 12 * 1024 * 1024
     private val createDocument = 8301
     private val openDocument = 8302
+    private val photoDocument = 8303
+    private val audioDocument = 8304
+    private val maxMedia = 2 * 1024 * 1024
 
     private fun startDocument(call: MethodCall, result: MethodChannel.Result) {
         if (pendingDocument != null) {
@@ -47,10 +56,10 @@ class MainActivity : FlutterActivity() {
         }
         pendingDocument = result
         pendingBytes = payload?.copyOf()
-        pendingCode = if (writing) createDocument else openDocument
+        pendingCode = when (call.method) { "photo" -> photoDocument; "audio" -> audioDocument; "write" -> createDocument; else -> openDocument }
         val intent = Intent(if (writing) Intent.ACTION_CREATE_DOCUMENT else Intent.ACTION_OPEN_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE)
-            .setType(if (writing) "application/octet-stream" else "*/*")
+            .setType(when (pendingCode) { photoDocument -> "image/*"; audioDocument -> "audio/*"; createDocument -> "application/octet-stream"; else -> "*/*" })
         if (writing) intent.putExtra(Intent.EXTRA_TITLE, "Navin-Journal.njr")
         try {
             startActivityForResult(intent, pendingCode)
@@ -63,7 +72,7 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun readDocument(uri: Uri): ByteArray {
+    private fun readDocument(uri: Uri, limit: Int = maxArchive): ByteArray {
         val out = ByteArrayOutputStream()
         contentResolver.openInputStream(uri)?.use { input ->
             val buffer = ByteArray(32768)
@@ -72,7 +81,7 @@ class MainActivity : FlutterActivity() {
                     val n = input.read(buffer)
                     if (n < 0) break
                     if (n == 0) throw IllegalStateException("Empty read")
-                    if (out.size().toLong() + n > maxArchive) throw IllegalArgumentException("Too large")
+                    if (out.size().toLong() + n > limit) throw IllegalArgumentException("Too large")
                     out.write(buffer, 0, n)
                 }
             } finally { buffer.fill(0) }
@@ -126,7 +135,8 @@ class MainActivity : FlutterActivity() {
                     val output: Any = if (writing) {
                         if (payload == null || !writeVerified(uri, payload)) throw IllegalStateException("Readback mismatch")
                         true
-                    } else readDocument(uri)
+                    } else if (requestCode == photoDocument || requestCode == audioDocument) readMedia(uri, requestCode == photoDocument)
+                    else readDocument(uri)
                     handler.post {
                         if (pendingDocument === reply) {
                             pendingDocument = null
@@ -134,6 +144,7 @@ class MainActivity : FlutterActivity() {
                             reply.success(output)
                         }
                         if (output is ByteArray) output.fill(0)
+                        if (output is Map<*, *>) (output["bytes"] as? ByteArray)?.fill(0)
                     }
                 } catch (_: Exception) {
                     handler.post {
@@ -153,6 +164,75 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun readMedia(uri: Uri, photo: Boolean): Map<String, Any> {
+        val mime = contentResolver.getType(uri) ?: throw IllegalArgumentException("Missing media type")
+        val ext = when(mime) {
+            "image/jpeg" -> "jpg"; "image/png" -> "png"; "audio/mpeg" -> "mp3"
+            "audio/mp4" -> "m4a"; "audio/wav", "audio/x-wav" -> "wav"
+            "audio/ogg" -> "ogg"; "audio/aac" -> "aac"; else -> throw IllegalArgumentException("Unsupported media")
+        }
+        require(photo == mime.startsWith("image/"))
+        val bytes = readDocument(uri, maxMedia)
+        try {
+            if (photo) {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                require(bounds.outMimeType == mime && bounds.outWidth > 0 && bounds.outHeight > 0 &&
+                    bounds.outWidth.toLong() * bounds.outHeight <= 16000000L)
+            }
+            // Generated name avoids copying potentially sensitive provider path/name.
+            return mapOf("mime" to mime, "name" to ((if(photo) "Photo." else "Audio.") + ext), "bytes" to bytes)
+        } catch (e: Exception) { bytes.fill(0); throw e }
+    }
+
+    private class MemoryAudio(private val bytes: ByteArray): MediaDataSource() {
+        private var closed = false
+        @Synchronized override fun getSize(): Long = if(closed) 0 else bytes.size.toLong()
+        @Synchronized override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+            if(closed || position < 0 || position >= bytes.size) return -1
+            val count = minOf(size, bytes.size - position.toInt())
+            System.arraycopy(bytes, position.toInt(), buffer, offset, count)
+            return count
+        }
+        @Synchronized override fun close() { closed = true; bytes.fill(0) }
+    }
+    private fun stopAudio() {
+        val player = audioPlayer
+        audioPlayer = null
+        try { player?.release() } catch (_: Exception) {}
+        audioSource?.close()
+        audioSource = null
+    }
+    private fun startAudio(call: MethodCall, result: MethodChannel.Result) {
+        val raw = call.arguments as? ByteArray
+        if (raw == null || raw.isEmpty() || raw.size > maxMedia) {
+            result.error("MEDIA_INVALID", "Audio unsupported", null); return
+        }
+        stopAudio()
+        val source = MemoryAudio(raw.copyOf())
+        raw.fill(0)
+        val player = MediaPlayer()
+        audioPlayer = player; audioSource = source
+        try {
+            player.setDataSource(source)
+            player.setOnPreparedListener { ready ->
+                if (audioPlayer === ready) {
+                    try { ready.start() } catch (_: Exception) { stopAudio() }
+                }
+            }
+            player.setOnCompletionListener { if(audioPlayer === it) stopAudio() }
+            player.setOnErrorListener { p, _, _ -> if(audioPlayer === p) stopAudio(); true }
+            player.prepareAsync()
+            result.success(null) // Request accepted, not a playback success assertion.
+        } catch (_: Exception) {
+            stopAudio(); result.error("MEDIA_UNAVAILABLE", "Audio could not be opened", null)
+        }
+    }
+    override fun onStop() {
+        stopAudio()
+        super.onStop()
+    }
+
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -166,6 +246,15 @@ class MainActivity : FlutterActivity() {
         backupChannel?.setMethodCallHandler { call, result ->
             if (call.method in setOf("read", "write")) startDocument(call, result)
             else result.notImplemented()
+        }
+        mediaChannel = MethodChannel(messenger, "navin_journal/consumer_media_v1")
+        mediaChannel?.setMethodCallHandler { call, result ->
+            when(call.method) {
+                "photo", "audio" -> startDocument(call, result)
+                "play" -> startAudio(call, result)
+                "stop" -> { stopAudio(); result.success(null) }
+                else -> result.notImplemented()
+            }
         }
         preferencesChannel = MethodChannel(messenger, "navin_journal/consumer_preferences_v1")
         preferencesChannel?.setMethodCallHandler { call, result ->
@@ -256,6 +345,8 @@ class MainActivity : FlutterActivity() {
         storageChannel?.setMethodCallHandler(null)
         preferencesChannel?.setMethodCallHandler(null)
         backupChannel?.setMethodCallHandler(null)
+        mediaChannel?.setMethodCallHandler(null)
+        stopAudio()
         pendingBytes?.fill(0)
         pendingBytes = null
         pendingDocument?.error("DOCUMENT_UNAVAILABLE", "App closed during document operation", null)

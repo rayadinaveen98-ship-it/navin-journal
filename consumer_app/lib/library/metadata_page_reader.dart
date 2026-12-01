@@ -5,6 +5,7 @@ import '../design/journal_theme.dart';
 import '../writing/metadata_writing_studio.dart';
 import '../writing/rich_body_controller.dart';
 import 'journal_library.dart' show confirmJournalAction;
+import 'metadata_media.dart';
 
 class MetadataPageReader extends StatefulWidget{
   const MetadataPageReader({super.key,required this.worker,required this.entryId,
@@ -50,6 +51,22 @@ class _MetadataPageReaderState extends State<MetadataPageReader>{
     catch(_){if(mounted)setState(()=>_notice='Restore not confirmed. Review the saved state before trying again.');}
     finally{if(mounted){setState(()=>_busy=false);if(!widget.worker.requiresReopen)_reload();}}
   }
+  Future<void> _attach(Map entry,bool photo) async{
+    if(!_enabled)return;
+    setState((){_busy=true;_notice=null;});
+    try{await importSavedMedia(widget.worker,widget.entryId,entry['version'] as int,photo);}
+    catch(_){if(mounted)setState(()=>_notice=widget.worker.requiresReopen?
+      'Attachment not confirmed. Reopen and check the page before trying again.':
+      'Could not import this file. Check format, 2 MiB limit and available journal space.');}
+    finally{if(mounted){setState(()=>_busy=false);if(!widget.worker.requiresReopen)_reload();}}
+  }
+  Future<void> _media(Map row) async{
+    if(!_enabled)return;
+    setState(()=>_busy=true);
+    try{await Navigator.push(context,MaterialPageRoute(builder:(_)=>MetadataMediaView(
+      worker:widget.worker,entryId:widget.entryId,row:row)));}
+    finally{if(mounted)setState(()=>_busy=false);}
+  }
   static Map? _annotation(Map<String,dynamic> state,int version){
     for(final row in state['annotations'] as List){if(row['version']==version)return row as Map;}
     return null;
@@ -63,13 +80,13 @@ class _MetadataPageReaderState extends State<MetadataPageReader>{
     final entry=state?['entry'] as Map?;
     final valid=s.connectionState==ConnectionState.done&&!s.hasError&&entry!=null&&
       entry['journalId']==widget.journalId&&entry['deletedAtMs']==null;
-    return Scaffold(backgroundColor:JournalPalette.of(context).paper,appBar:AppBar(title:Text(widget.journalName),actions:[
+    return PopScope(canPop:!_busy,child:Scaffold(backgroundColor:JournalPalette.of(context).paper,appBar:AppBar(title:Text(widget.journalName),actions:[
       if(valid)IconButton(tooltip:'Version history',onPressed:_enabled?()=>_history(state!):null,icon:const Icon(Icons.history)),
       if(valid&&widget.writable)TextButton(onPressed:_enabled?_edit:null,child:const Text('Edit')),
     ]),body:s.connectionState!=ConnectionState.done?const Center(child:CircularProgressIndicator()):
       !valid?JournalPage(child:JournalMessage(icon:Icons.error_outline,title:'Page unavailable',description:'No data was replaced.',
         actionLabel:'Reload',onAction:_enabled?_reload:null)):
-      JournalPage(child:_page(state!,entry!)));
+      JournalPage(child:_page(state!,entry!))));
   });
   Widget _page(Map<String,dynamic> state,Map entry){
     final a=_annotation(state,entry['version'] as int);
@@ -86,6 +103,20 @@ class _MetadataPageReaderState extends State<MetadataPageReader>{
         if(a?['mood']!=null)Chip(label:Text(a!['mood'] as String)),
         for(final tag in a?['tags'] as List? ?? const [])Chip(label:Text(tag as String)),
       ]),
+      const SizedBox(height:24),Text('Attachments',style:Theme.of(context).textTheme.titleLarge),
+      const SizedBox(height:8),
+      if(widget.writable)...[
+        const Text('Import JPEG, PNG or supported audio, up to 2 MiB each. Total journal backup capacity is limited.'),
+        Wrap(spacing:8,children:[
+          OutlinedButton.icon(onPressed:_enabled?()=>_attach(entry,true):null,icon:const Icon(Icons.photo_outlined),label:const Text('Add photo')),
+          OutlinedButton.icon(onPressed:_enabled?()=>_attach(entry,false):null,icon:const Icon(Icons.audio_file_outlined),label:const Text('Add audio')),
+        ]),
+      ],
+      if(_busy)const LinearProgressIndicator(),
+      for(final row in state['attachments'] as List? ?? const [])ListTile(contentPadding:EdgeInsets.zero,
+        leading:Icon((row['mime'] as String).startsWith('image/')?Icons.image_outlined:Icons.audio_file_outlined),
+        title:Text(row['name'] as String),subtitle:Text(row['mime'] as String),
+        trailing:const Icon(Icons.chevron_right),onTap:_enabled?()=>_media(row as Map):null),
     ]);
   }
 }
