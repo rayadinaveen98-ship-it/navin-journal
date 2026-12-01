@@ -60,6 +60,38 @@ void main(){
     expect(await s.closeSafely(),isFalse);
     expect((await worker.entry(s.entryId))['annotations'].last['mood'],'happy');
   });
+  test('keep both verifies full metadata and does not change original',() async{
+    final s=await open();s.update(draft());await s.flush();
+    await worker.edit({'entryId':s.entryId,'expectedVersion':1,...draft(mood:'happy').fields});
+    s.update(draft(mood:'sad'));await s.flush();
+    final reviewed=await s.readConflict();
+    expect(reviewed.version,2);
+    expect(reviewed.draft.fields['mood'],'happy');
+    expect(await s.preserveReviewedConflict(reviewed),isTrue);
+    final source=await worker.entry(s.entryId);
+    expect(source['entry']['version'],2);
+    expect(MetadataDraft.fromRead(source).fields,draft(mood:'happy').fields);
+    final receipt=(source['receipts'] as List).single;
+    final copy=await worker.entry(receipt['copyEntryId'] as String);
+    expect(MetadataDraft.fromRead(copy).fields,draft(mood:'sad').fields);
+    expect(copy['entry']['version'],1);
+    expect(await s.preserveReviewedConflict(reviewed),isFalse);
+    expect((await worker.catalog())['entries'],hasLength(2));
+  });
+  test('stale conflict review cannot copy until refreshed',() async{
+    final s=await open();s.update(draft());await s.flush();
+    await worker.edit({'entryId':s.entryId,'expectedVersion':1,...draft(mood:'happy').fields});
+    s.update(draft(mood:'sad'));await s.flush();
+    final old=await s.readConflict();
+    await worker.edit({'entryId':s.entryId,'expectedVersion':2,...draft(mood:'hopeful').fields});
+    await expectLater(s.preserveReviewedConflict(old),throwsA(isA<MetadataWorkerConflict>()));
+    expect(s.copyAttempted,isFalse);
+    expect((await worker.catalog())['entries'],hasLength(1));
+    final current=await s.readConflict();
+    expect(current.version,3);
+    expect(await s.preserveReviewedConflict(current),isTrue);
+    expect((await worker.catalog())['entries'],hasLength(2));
+  });
   test('unconfirmed save does not permit closing',() async{
     final s=await open();s.update(draft(mood:'invalid'));await s.flush();
     expect(s.indicator.phase,SavePhase.error);

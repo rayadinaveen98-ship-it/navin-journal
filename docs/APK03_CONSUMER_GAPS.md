@@ -46,3 +46,5 @@ Build/analyze harness staged; prioritize critical storage checks before expandin
 2026-12-01: targeted source audit fixed metadata autosave in-flight IME guard, verified no-op acknowledgement contract and Unicode input limits. Remaining full compiler/analyzer, device and runtime verification pending. V4 consumer recovery still disconnected.
 
 2026-12-01: V4 manual export/authentication and fresh device-wrapped restore UI source connected. Existing-vault upgrade/merge, interrupted recovery resumption, native/device verification, cloud and deletion remain open. No CI or APK.
+
+2026-12-01: metadata conflict review/keep-both route staged. Exact current revision, durable copy receipt and full draft metadata readback gate closure. Unknown ACK worker reopen and durable draft after process death remain unresolved. No tests run.

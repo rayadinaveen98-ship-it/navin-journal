@@ -7,6 +7,7 @@ import '../design/journal_theme.dart';
 import '../design/journal_components.dart';
 import 'rich_body_controller.dart';
 import 'text_structure.dart';
+import 'metadata_conflict_review.dart';
 
 /// Real session-backed route; only the future schema-3 shell should open it.
 /// No mock data, no parallel plaintext draft store.
@@ -57,12 +58,12 @@ class _MetadataWritingStudioState extends State<MetadataWritingStudio> with Widg
   late bool _favorite;
   int? _date;
   bool _saving=false,_leave=false,_quiet=false,_invalid=false,_restoring=false;
-  bool _ime=false;
+  bool _ime=false,_reviewing=false;
   final _undo=<MetadataDraft>[],_redo=<MetadataDraft>[];
   late MetadataDraft _last;
   MetadataEditorSession get _session=>widget.session;
   bool get _hasText=>_title.text.trim().isNotEmpty||_body.text.trim().isNotEmpty;
-  bool get _editable=>!_saving&&!_leave;
+  bool get _editable=>!_saving&&!_leave&&!_reviewing&&!_session.copyAttempted;
   bool get _tools=>_editable&&!_ime&&!_invalid;
   static const _moods=['calm','happy','hopeful','sad','anxious','angry','tired','grateful','neutral'];
   @override void initState(){
@@ -81,7 +82,7 @@ class _MetadataWritingStudioState extends State<MetadataWritingStudio> with Widg
   MetadataDraft _capture()=>MetadataDraft(title:_title.text,body:_body.text,eventAtMs:_date,
     mood:_mood,tags:_tags,favorite:_favorite,spans:_body.spans);
   void _changed(){
-    if(_restoring||_leave)return;
+    if(_restoring||_leave||_reviewing||_session.copyAttempted)return;
     _body.reconcile();
     bool composing(TextEditingController c)=>c.value.composing.isValid&&!c.value.composing.isCollapsed;
     _ime=composing(_title)||composing(_body);
@@ -155,6 +156,21 @@ class _MetadataWritingStudioState extends State<MetadataWritingStudio> with Widg
     if(!mounted||selected==null||!_tools)return;
     _date=DateTime(selected.year,selected.month,selected.day).millisecondsSinceEpoch;_changed();
   }
+  Future<void> _reviewConflict() async{
+    if(_saving||_reviewing||_leave||_ime||_invalid||!_session.hasConflict||
+       _session.requiresReconciliation||_capture().content!=_session.draft.content)return;
+    setState(()=>_reviewing=true);
+    try{
+      FocusScope.of(context).unfocus();
+      final result=await Navigator.push<bool>(context,MaterialPageRoute(
+        builder:(_)=>MetadataConflictReviewScreen(session:_session)));
+      if(!mounted)return;
+      if(result==true){
+        setState(()=>_leave=true);
+        WidgetsBinding.instance.addPostFrameCallback((_) {if(mounted)Navigator.pop(context,true);});
+      }
+    }finally{if(mounted&&!_leave)setState(()=>_reviewing=false);}
+  }
   Future<void> _save({bool close=false}) async{
     if(!_editable)return;
     if(_ime||_invalid){setState(()=>_error='Finish typing, keep some text in the page, and stay within the writing limits.');return;}
@@ -174,7 +190,7 @@ class _MetadataWritingStudioState extends State<MetadataWritingStudio> with Widg
     finally{if(mounted&&!_leave)setState(()=>_saving=false);}
   }
   @override void didChangeAppLifecycleState(AppLifecycleState state){
-    if((state==AppLifecycleState.paused||state==AppLifecycleState.inactive)&&!_invalid&&!_leave&&!_ime&&!_saving){
+    if((state==AppLifecycleState.paused||state==AppLifecycleState.inactive)&&!_invalid&&!_leave&&!_ime&&!_saving&&!_reviewing&&!_session.copyAttempted){
       unawaited(_session.flush().catchError((Object _){}));
     }
   }
@@ -209,6 +225,11 @@ class _MetadataWritingStudioState extends State<MetadataWritingStudio> with Widg
         body:SafeArea(top:false,child:Column(children:[
           Padding(padding:const EdgeInsets.symmetric(horizontal:20,vertical:8),
             child:Semantics(liveRegion:true,child:Text(_status(),style:TextStyle(color:_invalid||_session.requiresReconciliation||_session.hasConflict?p.error:p.secondary)))),
+          if(_session.hasConflict&&!_session.requiresReconciliation)
+            Padding(padding:const EdgeInsets.symmetric(horizontal:20),child:JournalAction(label:'Review conflicting changes',
+              onPressed:_saving||_reviewing||_ime||_invalid?null:_reviewConflict)),
+          if(_session.copyAttempted&&_session.requiresReconciliation)
+            const Padding(padding:EdgeInsets.symmetric(horizontal:20),child:Text('Copy not confirmed. Keep this draft open; automatic retry is disabled.')),
           if(_error!=null)Padding(padding:const EdgeInsets.symmetric(horizontal:20),child:Text(_error!,style:TextStyle(color:p.error))),
           Expanded(child:SingleChildScrollView(padding:const EdgeInsets.fromLTRB(24,12,24,32),
             child:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:JournalTheme.pageWidth),

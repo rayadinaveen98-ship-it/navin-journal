@@ -69,12 +69,31 @@ class _MetadataCommitPort implements DraftCommitPort {
   }
 }
 
+/// An exact saved revision to show beside the local draft before approval.
+class MetadataConflictVersion {
+  const MetadataConflictVersion._(this.entryId,this.journalId,this.version,this.draft);
+  final String entryId,journalId;
+  final int version;
+  final MetadataDraft draft;
+}
+
+class _CopyAttempt {
+  const _CopyAttempt(this.operationId,this.review,this.snapshot,this.expected);
+  final String operationId;
+  final MetadataConflictVersion review;
+  final MetadataDraft snapshot;
+  final int expected;
+}
+
 /// One host-owned editor session at a time. No active vault switch. The host
 /// must keep the same ID through an unknown create acknowledgement.
 class MetadataEditorSession {
   final String journalId;
   final DraftAutosaveController _controller;
   final _MetadataCommitPort _port;
+  _CopyAttempt? _attempt;
+  bool _reviewBusy=false,_separateCopyClosed=false;
+  bool get copyAttempted=>_attempt!=null;
   MetadataEditorSession._(this.journalId,this._controller,this._port);
   String get entryId=>_controller.entryId;
   MetadataDraft get draft=>MetadataDraft._(_controller.draft);
@@ -112,6 +131,7 @@ class MetadataEditorSession {
       debounce:debounce,onIndicator:onIndicator),port);
   }
   void update(MetadataDraft value){
+    if(_attempt!=null||_reviewBusy||_separateCopyClosed)throw StateError('Draft is held for conflict verification');
     // Prevent treating unsaved metadata-only blank drafts as persisted.
     // Existing pages cannot be reduced to blank by this QA interface.
     if(value.content.isBlank && (indicator.databaseVersion>0 ||
@@ -127,6 +147,63 @@ class MetadataEditorSession {
     if(requiresReconciliation)return false;
     return _controller.closeSafely();
   }
-  // Explicitly no automatic conflict resolution or reopen-and-retry.
-  // Host must reconcile against authoritative read; retain this draft.
+  /// A review is read-only. Refuse moved, trashed or stale records.
+  Future<MetadataConflictVersion> readConflict() async {
+    if(!hasConflict||isComposing||requiresReconciliation||_reviewBusy||_separateCopyClosed||
+       indicator.databaseVersion<1)throw const MetadataWorkerUnavailable();
+    if(_attempt!=null)return _attempt!.review;
+    final read=await _port.worker.entry(entryId);
+    final e=read['entry'] as Map;
+    if(e['id']!=entryId||e['journalId']!=journalId||e['deletedAtMs']!=null||
+       (e['version'] as int)<=indicator.databaseVersion)throw const MetadataWorkerUnavailable();
+    return MetadataConflictVersion._(entryId,journalId,e['version'] as int,MetadataDraft.fromRead(read));
+  }
+
+  /// Explicit keep-both decision. After sending a copy request, only readback
+  /// is permitted, unless storage reports a definite precommit conflict.
+  /// Never marks the original as saved. The draft stays frozen after an
+  /// ambiguous acknowledgement; do not issue a second copy request.
+  Future<bool> preserveReviewedConflict(MetadataConflictVersion reviewed) async{
+    if(!hasConflict||isComposing||requiresReconciliation||_reviewBusy||_separateCopyClosed||
+      draft.content.isBlank||reviewed.entryId!=entryId||reviewed.journalId!=journalId||
+      reviewed.version<=indicator.databaseVersion)return false;
+    _reviewBusy=true;
+    try{
+      var attempt=_attempt;
+      if(attempt==null){
+        attempt=_CopyAttempt('edit-'+newEntryId(),reviewed,draft,indicator.databaseVersion);
+        _attempt=attempt;
+        try{
+          await _port.worker.preserveConflict({'operationId':attempt.operationId,'sourceEntryId':entryId,
+            'journalId':journalId,'expectedOriginalVersion':attempt.expected,
+            'competingVersion':reviewed.version,...attempt.snapshot.fields});
+        }on MetadataWorkerConflict{
+          // The storage transaction rejected the write; the new operation
+          // had no prior receipt. Explicitly refresh review before retry.
+          _attempt=null;
+          rethrow;
+        }
+        // For unknown ACK retain the attempt and draft. The poisoned worker
+        // cannot safely reconcile until a host-owned reopen is provided.
+      }else if(attempt.review.version!=reviewed.version){
+        return false;
+      }
+      final confirmedAttempt=attempt;
+      final source=await _port.worker.entry(entryId);
+      final receipts=(source['receipts'] as List).where((r)=>
+        r['operationId']==confirmedAttempt.operationId&&r['sourceEntryId']==entryId&&
+        r['journalId']==journalId&&r['expectedOriginalVersion']==confirmedAttempt.expected&&
+        r['competingOriginalVersion']==confirmedAttempt.review.version).toList();
+      if(receipts.length!=1)return false;
+      final id=receipts.single['copyEntryId'] as String;
+      if(id==entryId)return false;
+      final copy=await _port.worker.entry(id);
+      final e=copy['entry'] as Map;
+      if(e['id']!=id||e['journalId']!=journalId||e['deletedAtMs']!=null||e['version']!=1||
+        MetadataDraft.fromRead(copy).content!=confirmedAttempt.snapshot.content||
+        draft.content!=confirmedAttempt.snapshot.content||isComposing)return false;
+      _separateCopyClosed=_controller.closeAfterVerifiedSeparateCopy(confirmedAttempt.snapshot.content);
+      return _separateCopyClosed;
+    }finally{_reviewBusy=false;}
+  }
 }

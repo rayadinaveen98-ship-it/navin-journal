@@ -94,3 +94,5 @@ A first genuinely usable Android phone/tablet journal: first launch to unrestric
 2026-12-01: pre-QA save safety and Unicode validation source corrections staged, three regression tests authored. No CI request or APK.
 
 2026-12-01: V4 manual backup, verification, and fresh restore routes connected in metadata QA shell; source only, no runtime verification or APK.
+
+2026-12-01: advanced editor known-conflict review and preserve-both route integrated; unknown-ACK reopen, durable draft recovery and runtime tests pending.
