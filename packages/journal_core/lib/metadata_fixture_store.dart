@@ -12,6 +12,9 @@ class MetadataFixtureStore {
   Future<Map<String,dynamic>> read() =>
     MetadataMigration.inspectFixture(path:path,key:key);
 
+  Future<Uint8List> exportV4(RecoveryKey recoveryKey) async =>
+    ProductArchiveV4Codec().export(recoveryKey:recoveryKey,snapshot:await read());
+
   static Map<String,dynamic> _capture(Database db) => MetadataMigration._prepared(
     db,MetadataMigration._base(db,DateTime.now().toUtc().toIso8601String()));
 
