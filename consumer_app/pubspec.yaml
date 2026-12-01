@@ -7,6 +7,8 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  navin_journal_core:
+    path: ../packages/journal_core
   navin_journal_editor:
     path: ../packages/journal_editor
   navin_journal_bridge_probe:

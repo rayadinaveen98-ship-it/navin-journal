@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'settings/local_preferences.dart';
+import 'recovery/backup_service.dart';
+import 'recovery/fresh_restore_screen.dart';
 import 'data/consumer_vault.dart';
 import 'first_run/first_run_controller.dart';
 import 'first_run/first_run_gate.dart';
@@ -46,6 +48,7 @@ class _NavinJournalAppState extends State<NavinJournalApp> {
       return MediaQuery(data: media.copyWith(disableAnimations: media.disableAnimations || _preferences.value.reduceMotion), child: child!);
     },
     home: FirstRunGate(controller: _controller, allowPersonalization: false,
+      restorePage: (_) => FreshRestoreScreen(vault: _vault, documents: AndroidBackupDocuments()),
       home: (context) => ConsumerHome(worker: _vault.worker, preferences: _preferences)),
   ));
 }

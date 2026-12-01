@@ -1,4 +1,9 @@
 import 'dart:io';
+import 'dart:typed_data';
+import 'package:navin_journal_core/native_restore_publisher.dart';
+import 'package:navin_journal_editor/portable_recovery_worker.dart';
+import 'package:navin_journal_recovery_archive_spike/product_archive_v3.dart';
+import 'package:navin_journal_recovery_archive_spike/recovery_archive.dart';
 import 'package:flutter/services.dart';
 import 'package:navin_journal_bridge_probe/android_key_bridge.dart';
 import 'package:navin_journal_editor/journal_editor_isolate.dart';
@@ -53,7 +58,14 @@ class ConsumerVault implements FirstRunPort {
     }
   }
 
-  File _db(Directory dir) => File('${dir.path}/journal.sqlite3');
+  File _db(Directory dir, {bool restored = false}) =>
+    File('${dir.path}/${restored ? 'vault/' : ''}journal.sqlite3');
+  Directory _candidate(Directory dir) => Directory('${dir.parent.path}/consumer-restore-candidate-v1');
+  File _reservation(Directory dir) => File('${dir.parent.path}/consumer-restore-reservation-v1');
+  Future<bool> _absent(FileSystemEntity entity) async =>
+    await FileSystemEntity.type(entity.path, followLinks: false) == FileSystemEntityType.notFound;
+  Future<bool> _pending(Directory dir) async =>
+    !await _absent(_candidate(dir)) || !await _absent(_reservation(dir));
   File _envelope(Directory dir) => File('${dir.path}/envelope.json');
   File _ready(Directory dir) => File('${dir.path}/ready-v1');
   KeyEnvelopeCoordinator _keys(Directory dir) => KeyEnvelopeCoordinator(
@@ -62,14 +74,14 @@ class ConsumerVault implements FirstRunPort {
   Future<bool> _regular(File f) async =>
     await FileSystemEntity.type(f.path, followLinks: false) == FileSystemEntityType.file;
 
-  Future<JournalEditorWorker> _open(Directory dir, {required bool create}) async {
+  Future<JournalEditorWorker> _open(Directory dir, {required bool create, bool restored = false}) async {
     final bytes = create
-      ? await _keys(dir).initialize(databasePath: _db(dir).path)
-      : await _keys(dir).unlock(databasePath: _db(dir).path);
+      ? await _keys(dir).initialize(databasePath: _db(dir, restored: restored).path)
+      : await _keys(dir).unlock(databasePath: _db(dir, restored: restored).path);
     try {
       final key = TestVaultKey.fromBytes(bytes);
       try {
-        return await JournalEditorWorker.open(_db(dir).path, key: key, create: create);
+        return await JournalEditorWorker.open(_db(dir, restored: restored).path, key: key, create: create);
       } finally {
         key.destroy();
       }
@@ -90,15 +102,23 @@ class ConsumerVault implements FirstRunPort {
   Future<VaultPresence> inspect() => _exclusive((dir) async {
     final type = await FileSystemEntity.type(dir.path, followLinks: false);
     if (type == FileSystemEntityType.notFound) {
+      if (await _pending(dir)) return VaultPresence.recoveryPending;
       return _worker == null ? VaultPresence.absent : VaultPresence.inconsistent;
     }
-    if (type != FileSystemEntityType.directory ||
-        !await _regular(_db(dir)) || !await _regular(_envelope(dir)) ||
-        !await _regular(_ready(dir))) {
+    if (type != FileSystemEntityType.directory || !await _regular(_envelope(dir))) {
       return VaultPresence.inconsistent;
     }
-    if (await _ready(dir).length() != 1 || await _ready(dir).readAsString() != '1') {
-      return VaultPresence.inconsistent;
+    final restored = await NativeRestorePublisher.isFictionalActivationReady(dir);
+    if (restored) {
+      if (!await _absent(_db(dir)) || !await _absent(_ready(dir)) ||
+          await FileSystemEntity.type('${dir.path}/vault', followLinks: false) != FileSystemEntityType.directory ||
+          !await _regular(_db(dir, restored: true))) return VaultPresence.inconsistent;
+    } else {
+      if (!await _absent(Directory('${dir.path}/vault')) ||
+          !await _regular(_db(dir)) || !await _regular(_ready(dir)) ||
+          await _ready(dir).length() != 1 || await _ready(dir).readAsString() != '1') {
+        return VaultPresence.inconsistent;
+      }
     }
     if (_worker != null) {
       await _verify(worker);
@@ -106,7 +126,7 @@ class ConsumerVault implements FirstRunPort {
     }
     JournalEditorWorker? opened;
     try {
-      opened = await _open(dir, create: false);
+      opened = await _open(dir, create: false, restored: restored);
       await _verify(opened);
       _worker = opened;
       return VaultPresence.ready;
@@ -124,7 +144,7 @@ class ConsumerVault implements FirstRunPort {
         request.cover != JournalCover.sage || request.appearance != JournalAppearance.system) {
       throw ArgumentError('Unsupported setup values');
     }
-    if (_worker != null ||
+    if (_worker != null || await _pending(dir) ||
         await FileSystemEntity.type(dir.path, followLinks: false) != FileSystemEntityType.notFound) {
       throw StateError('Existing journal: refusing creation');
     }
@@ -155,6 +175,66 @@ class ConsumerVault implements FirstRunPort {
     } finally {
       if (created != null) await created.close();
       if (reopened != null) await reopened.close();
+    }
+  });
+
+  /// Fresh-install QA restore only. Source is authenticated before reserving
+  /// disk state. No existing vault, candidate or reservation is ever replaced.
+  Future<void> restoreFresh(Uint8List archive, String keyText) => _exclusive((dir) async {
+    if (_worker != null || !await _absent(dir) || await _pending(dir)) {
+      throw StateError('Existing journal or recovery state');
+    }
+    final recovery = RecoveryKey.parse(keyText.trim());
+    TestVaultKey? destinationKey;
+    JournalEditorWorker? check;
+    try {
+      final source = await ProductArchiveV3Codec().verify(recoveryKey: recovery, archive: archive);
+      final journals = source.snapshot['journals'] as List;
+      if (!journals.any((j) => j['deletedAtMs'] == null && j['archived'] == false)) {
+        throw StateError('Archive has no writable journal');
+      }
+      // The fixed reservation is durable evidence of an interrupted attempt.
+      // Never auto-delete it, including after ambiguous activation.
+      final reservation = _reservation(dir);
+      await reservation.create(exclusive: true);
+      await reservation.writeAsString('fresh-restore-approved-v1', flush: true);
+      final candidate = _candidate(dir);
+      await candidate.create();
+      final nested = Directory('${candidate.path}/vault');
+      final raw = await _keys(candidate).initialize(databasePath: _db(candidate, restored: true).path);
+      try {
+        destinationKey = TestVaultKey.fromBytes(raw);
+      } finally { raw.fillRange(0, raw.length, 0); }
+      await PortableRecoveryWorker.restoreToNewVault(
+        encryptedArchive: archive, recoveryKey: recovery,
+        destinationKey: destinationKey, destination: nested,
+        v3Only: source.hasAuthenticatedConflictProvenance);
+      // Verify the actual wrapped-key reopen, independent of the raw restore key.
+      check = await _open(candidate, create: false, restored: true);
+      await _verify(check);
+      final reopenedJournals = await check.listJournals(includeTrash: true);
+      final reopenedEntries = await check.listEntries(includeTrash: true);
+      if (reopenedJournals.length != journals.length ||
+          reopenedEntries.length != (source.snapshot['entries'] as List).length) {
+        throw StateError('Restored record count mismatch');
+      }
+      await check.close();
+      check = null;
+      // Existing QA-only publisher syncs envelope, vault and approval marker
+      // together. Kernel no-replace rejects a racing destination.
+      await NativeRestorePublisher().activateApprovedFictionalCandidate(
+        candidate: candidate, activeDestination: dir,
+        exclusiveActivationReservation: reservation);
+      // No success until the published location reopens with the device key.
+      check = await _open(dir, create: false, restored: true);
+      await _verify(check);
+      _worker = check;
+      check = null;
+      // Reservation intentionally retained as nonsecret audit state. Presence
+      // of a verified active vault takes precedence on future inspection.
+    } finally {
+      try { if (check != null) await check.close(); }
+      finally { destinationKey?.destroy(); recovery.destroy(); }
     }
   });
 

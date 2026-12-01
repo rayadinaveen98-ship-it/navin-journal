@@ -10,11 +10,11 @@ import 'setup_screen.dart';
 /// Never mount this with an in-memory adapter in a consumer build.
 class FirstRunGate extends StatefulWidget {
   const FirstRunGate({super.key, required this.controller, required this.home,
-    this.locked, this.recovery, this.onRestore, this.onSignUp, this.onSignIn, this.allowPersonalization = true});
+    this.locked, this.recovery, this.onRestore, this.restorePage, this.onSignUp, this.onSignIn, this.allowPersonalization = true});
   final FirstRunController controller;
   final bool allowPersonalization;
   final WidgetBuilder home;
-  final WidgetBuilder? locked, recovery;
+  final WidgetBuilder? locked, recovery, restorePage;
   final VoidCallback? onRestore, onSignUp, onSignIn;
   @override
   State<FirstRunGate> createState() => _FirstRunGateState();
@@ -49,7 +49,10 @@ class _FirstRunGateState extends State<FirstRunGate> {
           final animate = !_animated;
           _animated = true;
           return WelcomeScreen(onStartLocally: c.startTour,
-            onRestore: widget.onRestore, onSignUp: widget.onSignUp,
+            onRestore: widget.restorePage == null ? widget.onRestore : () async {
+              await Navigator.of(context).push<bool>(MaterialPageRoute(builder: widget.restorePage!));
+              if (mounted) unawaited(c.inspect());
+            }, onSignUp: widget.onSignUp,
             onSignIn: widget.onSignIn, animateMark: animate);
         case FirstRunStage.tour:
           return PopScope(canPop: false, onPopInvokedWithResult: (didPop, _) {
