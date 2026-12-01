@@ -12,7 +12,10 @@ enum SavePhase { pristine, dirty, saving, saved, error, conflict }
 class DraftContent {
   final String title;
   final String body;
-  const DraftContent({required this.title, required this.body});
+  /// Optional immutable canonical payload for a metadata-aware draft.
+  /// Legacy callers leave this null; the payload is never logged.
+  final String? metadata;
+  const DraftContent({required this.title, required this.body, this.metadata});
 
   static const blank = DraftContent(title: '', body: '');
 
@@ -20,10 +23,10 @@ class DraftContent {
 
   @override
   bool operator ==(Object other) =>
-      other is DraftContent && title == other.title && body == other.body;
+      other is DraftContent && title == other.title && body == other.body && metadata == other.metadata;
 
   @override
-  int get hashCode => Object.hash(title, body);
+  int get hashCode => Object.hash(title, body, metadata);
 }
 
 class CommitReceipt {
@@ -160,7 +163,15 @@ class DraftAutosaveController {
   /// Call on each editor change; IME composition must use start/end methods.
   void update({required String title, required String body}) {
     if (_closed) throw StateError('Draft controller is closed');
-    final next = DraftContent(title: title, body: body);
+    if (_content.metadata != null) {
+      throw StateError('Use full content update for metadata-aware drafts');
+    }
+    updateContent(DraftContent(title: title, body: body));
+  }
+
+  /// Updates the entire immutable snapshot, including optional metadata.
+  void updateContent(DraftContent next) {
+    if (_closed) throw StateError('Draft controller is closed');
     if (next == _content) return;
     _content = next;
     _revision++;

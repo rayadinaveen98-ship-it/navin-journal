@@ -76,3 +76,5 @@ A first genuinely usable Android phone/tablet journal: first launch to unrestric
 2026-12-01: metadata fixture V4 archive export/import and independent readback publication source staged. No actual archive transfer, live migration, CI or APK.
 
 2026-12-01: separate schema-3 QA storage isolate and UI-facing operations staged; no consumer activation, tests or APK.
+
+2026-12-01: staged complete text+metadata autosave adapter. No Google cloud expansion, consumer migration, CI or APK.
