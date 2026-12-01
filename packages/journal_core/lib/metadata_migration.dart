@@ -122,13 +122,18 @@ class MetadataMigration {
     final profile=db.select('SELECT * FROM journal_profile');
     if(profile.length!=1 || profile.single['singleton']!=1) throw const JournalUnavailable();
     final p=profile.single;
-    // Prepared state must have no annotations. Only a future activated
-    // schema may contain them; no silent downgrade or omitted metadata.
-    if(db.select('SELECT entry_id FROM entry_annotations LIMIT 1').isNotEmpty) throw const JournalUnavailable();
+    // Bound annotation storage before decoding JSON into memory.
+    final stats = db.select('SELECT COUNT(*) AS n, COALESCE(SUM(length(CAST(tags_json AS BLOB))+length(CAST(spans_json AS BLOB))),0) AS bytes FROM entry_annotations').single;
+    if ((stats['n'] as int) > ProductSnapshotCodec.maxEntries + ProductSnapshotCodec.maxRevisions ||
+        (stats['bytes'] as int) > ProductSnapshotCodec.maxPayloadBytes) throw const JournalUnavailable();
     return Map<String,dynamic>.from(base)
       ..['format']=ProductSnapshotV4Codec.format
       ..['legacyConflictProvenance']=p['provenance_origin']
-      ..['annotations']=<dynamic>[]
+      ..['annotations']=db.select('SELECT * FROM entry_annotations ORDER BY entry_id,version').map((r)=><String,dynamic>{
+        'entryId':r['entry_id'],'version':r['version'],'mood':r['mood'],
+        'tags':jsonDecode(r['tags_json'] as String),'favorite':r['favorite']==1,
+        'spans':jsonDecode(r['spans_json'] as String),
+      }).toList()
       ..['journalPresentation']=db.select('SELECT * FROM journal_presentation ORDER BY sort_order').map((r)=><String,dynamic>{
         'journalId':r['journal_id'],'cover':r['cover'],'order':r['sort_order'],
       }).toList()

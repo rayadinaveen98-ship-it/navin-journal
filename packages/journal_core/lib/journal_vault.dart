@@ -28,6 +28,7 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:navin_journal_recovery_archive_spike/product_snapshot_v4.dart';
 
 part 'metadata_migration.dart';
+part 'metadata_fixture_store.dart';
 
 class JournalConflict implements Exception {
   const JournalConflict();

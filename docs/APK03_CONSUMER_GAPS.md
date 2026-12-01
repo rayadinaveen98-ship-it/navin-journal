@@ -20,3 +20,5 @@ Build/analyze harness staged; prioritize critical storage checks before expandin
 2026-12-01: isolated V4 authenticated outer envelope source and test cases staged. Active schema 2/V2/V3 behavior unchanged. Migration and metadata-aware transactions/import remain pending.
 
 2026-12-01: isolated schema 3 prepare/inspect staged with temporary write freeze. Metadata CRUD, full archive integration, activation and validation pending.
+
+2026-12-01: offline fixture metadata edit/profile/cover/order transactions staged. Normal consumer still schema 2; full lifecycle mutations and V4 restore integration pending.
