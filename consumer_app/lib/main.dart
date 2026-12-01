@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'application/metadata_consumer_app.dart';
 import 'package:flutter/material.dart';
 import 'settings/local_preferences.dart';
 import 'recovery/backup_service.dart';
@@ -16,7 +17,9 @@ void main() {
   if (const bool.fromEnvironment('dart.vm.product')) {
     throw StateError('Consumer QA source is not cleared for release');
   }
-  runApp(const NavinJournalApp());
+  // Explicit QA build choice, never automatic migration or a runtime toggle.
+  const metadata = bool.fromEnvironment('NAVIN_METADATA_QA');
+  runApp(metadata ? const MetadataConsumerApp() : const NavinJournalApp());
 }
 class NavinJournalApp extends StatefulWidget {
   const NavinJournalApp({super.key});

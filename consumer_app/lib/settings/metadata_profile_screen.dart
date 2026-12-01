@@ -11,8 +11,9 @@ import 'local_preferences.dart';
 /// displayed when the host provides a real V4 consumer service. Never route
 /// a metadata vault through the older schema-2 backup screen.
 class MetadataProfileScreen extends StatefulWidget{
-  const MetadataProfileScreen({super.key,required this.worker,required this.preferences,this.openBackup});
+  const MetadataProfileScreen({super.key,required this.worker,required this.preferences,this.openBackup,this.embedded=false});
   final MetadataStorageWorker worker;
+  final bool embedded;
   final PreferencesController preferences;
   final Future<void> Function(BuildContext)? openBackup;
   @override State<MetadataProfileScreen> createState()=>_MetadataProfileScreenState();
@@ -73,7 +74,7 @@ class _MetadataProfileScreenState extends State<MetadataProfileScreen>{
       preferences:widget.preferences,openBackup:widget.openBackup)));
     if(mounted&&!widget.worker.requiresReopen)_reload();
   }
-  @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Your space'),
+  @override Widget build(BuildContext context)=>Scaffold(appBar:widget.embedded?null:AppBar(title:const Text('Your space'),
     actions:[IconButton(tooltip:'Settings',onPressed:_enabled?_settings:null,icon:const Icon(Icons.settings_outlined))]),
     body:FutureBuilder<MetadataProfileModel>(future:_profile,builder:(context,s){
       if(s.connectionState!=ConnectionState.done)return const Center(child:CircularProgressIndicator());

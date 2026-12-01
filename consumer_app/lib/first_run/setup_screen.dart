@@ -4,10 +4,10 @@ import '../design/journal_theme.dart';
 import 'first_run_controller.dart';
 
 class FirstJournalSetup extends StatefulWidget {
-  const FirstJournalSetup({super.key, required this.onCreate, required this.onBack, this.allowPersonalization = true});
+  const FirstJournalSetup({super.key, required this.onCreate, required this.onBack, this.allowPersonalization = true, this.allowAppearance = true});
   final ValueChanged<FirstJournalRequest> onCreate;
   final VoidCallback onBack;
-  final bool allowPersonalization;
+  final bool allowPersonalization, allowAppearance;
   @override
   State<FirstJournalSetup> createState() => _FirstJournalSetupState();
 }
@@ -46,7 +46,9 @@ class _FirstJournalSetupState extends State<FirstJournalSetup> {
           if (widget.allowPersonalization) ...[
           TextFormField(controller: _display, maxLength: 80,
             decoration: const InputDecoration(labelText: 'Your name (optional)'),
-            textInputAction: TextInputAction.next),
+            textInputAction: TextInputAction.next,
+            validator: (v) => (v??'').trim().runes.length>80 || (v??'').trim().runes.any((r)=>r<32||r==127)
+              ? 'Use up to 80 characters without control characters.' : null),
           const SizedBox(height: 12),
           ],
           TextFormField(controller: _name, maxLength: 48,
@@ -64,6 +66,7 @@ class _FirstJournalSetupState extends State<FirstJournalSetup> {
               }), selected: _cover == c, onSelected: (_) => setState(() => _cover = c)),
           ]),
           const SizedBox(height: 24),
+          if (widget.allowAppearance) ...[
           Text('Appearance', style: Theme.of(context).textTheme.titleLarge),
           const SizedBox(height: 10),
           Wrap(spacing: 8, runSpacing: 8, children: [
@@ -75,6 +78,7 @@ class _FirstJournalSetupState extends State<FirstJournalSetup> {
                 onSelected: (_) => setState(() => _appearance = a)),
           ]),
           const SizedBox(height: 24),
+          ],
           ],
           Text('Your journal starts on this device. Keep a separate backup before relying on it for important memories.',
             style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: p.secondary)),

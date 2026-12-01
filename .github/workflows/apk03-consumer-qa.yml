@@ -112,7 +112,7 @@ jobs:
       - name: Build debug-only APK
         working-directory: _apk03_consumer
         run: |
-          flutter build apk --debug -t lib/main.dart
+          flutter build apk --debug -t lib/main.dart --dart-define=NAVIN_METADATA_QA=true
           APK=build/app/outputs/flutter-apk/app-debug.apk
           test -s "$APK"
           sha256sum "$APK" > build/app/outputs/flutter-apk/SHA256SUMS

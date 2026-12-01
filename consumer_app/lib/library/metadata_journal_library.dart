@@ -48,8 +48,9 @@ Future<String?> chooseJournalCover(BuildContext context,String current)=>showDia
 /// Standalone route/shell destination. Main entrypoint activation remains
 /// separate. All mutations use authoritative versions/state and re-read.
 class MetadataJournalLibrary extends StatefulWidget{
-  const MetadataJournalLibrary({super.key,required this.worker});
+  const MetadataJournalLibrary({super.key,required this.worker,this.embedded=false});
   final MetadataStorageWorker worker;
+  final bool embedded;
   @override State<MetadataJournalLibrary> createState()=>_MetadataJournalLibraryState();
 }
 class _MetadataJournalLibraryState extends State<MetadataJournalLibrary>{
@@ -118,7 +119,7 @@ class _MetadataJournalLibraryState extends State<MetadataJournalLibrary>{
     if(mounted)_reload();
   }
   @override Widget build(BuildContext context)=>Scaffold(
-    appBar:AppBar(title:const Text('Journals')),
+    appBar:widget.embedded?null:AppBar(title:const Text('Journals')),
     body:FutureBuilder<MetadataLibraryModel>(future:_data,builder:(context,s){
       if(s.connectionState!=ConnectionState.done)return const Center(child:CircularProgressIndicator());
       if(!s.hasData||s.hasError)return JournalPage(child:JournalMessage(icon:Icons.error_outline,

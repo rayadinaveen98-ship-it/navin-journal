@@ -7,7 +7,7 @@ import 'package:navin_journal_encrypted_spike/encrypted_journal_spike.dart';
 import 'package:navin_journal_key_lifecycle_spike/key_envelope_coordinator.dart';
 import '../first_run/first_run_controller.dart';
 
-/// QA-only first-run adapter for schema 3. Not selected by main.dart yet.
+/// QA-only first-run adapter for schema 3. Explicit compile-time opt-in only.
 /// Same canonical active path as schema 2: cannot create a parallel empty
 /// journal if old data exists. No automatic migration/reset or recovery.
 class MetadataConsumerVault implements FirstRunPort {
@@ -32,7 +32,7 @@ class MetadataConsumerVault implements FirstRunPort {
   bool _busy=false,_closed=false;
   // POSIX advisory locks may be process-associated. Also forbid two instances
   // of this adapter in the same Dart isolate. Host must not run legacy adapter
-  // concurrently; no alternate entrypoint is selected in this slice.
+  // concurrently; the QA entrypoint selects exactly one adapter.
   static final _leasedRoots=<String>{};
 
   MetadataStorageWorker get worker=>_worker??(throw StateError('Journal not open'));
