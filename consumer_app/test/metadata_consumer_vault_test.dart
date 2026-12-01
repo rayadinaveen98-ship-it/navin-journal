@@ -1,0 +1,63 @@
+import 'dart:io';
+import 'dart:typed_data';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:navin_journal_consumer/data/metadata_consumer_vault.dart';
+import 'package:navin_journal_consumer/first_run/first_run_controller.dart';
+import 'package:navin_journal_key_lifecycle_spike/key_envelope_coordinator.dart';
+
+// Deliberately noncryptographic test double. No production key custody claim.
+class _FixtureProtector implements DeviceKeyProtector {
+  final aliases=<String>{};
+  @override Future<void> provision(String alias) async {
+    if(!aliases.add(alias))throw StateError('Duplicate alias');
+  }
+  @override Future<WrappedSecret> wrap(String alias,Uint8List dataKey,Uint8List aad) async{
+    if(!aliases.contains(alias))throw StateError('Missing alias');
+    return WrappedSecret(List.filled(12,0),List<int>.of(dataKey),List.filled(16,0));
+  }
+  @override Future<Uint8List> unwrap(String alias,WrappedSecret wrapped,Uint8List aad) async{
+    if(!aliases.contains(alias))throw StateError('Missing alias');
+    return Uint8List.fromList(wrapped.ciphertext);
+  }
+  @override Future<void> retire(String alias) async{aliases.remove(alias);}
+}
+void main(){
+  late Directory root;
+  late _FixtureProtector protector;
+  MetadataConsumerVault? vault;
+  MetadataConsumerVault make()=>MetadataConsumerVault(privateRoot:() async=>root,protector:protector);
+  setUp((){root=Directory.systemTemp.createTempSync('nj-meta-consumer-');protector=_FixtureProtector();vault=make();});
+  tearDown(() async{await vault?.close();root.deleteSync(recursive:true);});
+  const request=FirstJournalRequest(journalName:'Fictional journal',displayName:'Sample',cover:JournalCover.clay);
+  test('fresh setup creates persistent profile and cover, reopens with same alias',() async{
+    expect(await vault!.inspect(),VaultPresence.absent);
+    await vault!.createFirstJournal(request);
+    expect(await vault!.inspect(),VaultPresence.ready);
+    expect(protector.aliases,hasLength(1));
+    await vault!.close();vault=make();
+    expect(await vault!.inspect(),VaultPresence.ready);
+    final state=await vault!.worker.catalog();
+    expect(state['profile']['displayName'],'Sample');
+    expect(state['journalPresentation'][0]['cover'],'clay');
+    expect(state['profile']['defaultJournalId'],state['journals'][0]['id']);
+  });
+  test('existing old vault is not overwritten or treated as absent',() async{
+    final old=Directory(root.path+'/consumer-vault-v1')..createSync();
+    final sentinel=File(old.path+'/ready-v1')..writeAsStringSync('1');
+    expect(await vault!.inspect(),VaultPresence.inconsistent);
+    await expectLater(vault!.createFirstJournal(request),throwsStateError);
+    expect(sentinel.readAsStringSync(),'1');
+    expect(protector.aliases,isEmpty);
+  });
+  test('interrupted reservation blocks new creation',() async{
+    File(root.path+'/consumer-metadata-creation-v3').writeAsStringSync('pending');
+    expect(await vault!.inspect(),VaultPresence.recoveryPending);
+    await expectLater(vault!.createFirstJournal(request),throwsStateError);
+    expect(protector.aliases,isEmpty);
+  });
+  test('second adapter cannot acquire same root',() async{
+    expect(await vault!.inspect(),VaultPresence.absent);
+    final second=make();
+    try{await expectLater(second.inspect(),throwsStateError);}finally{await second.close();}
+  });
+}

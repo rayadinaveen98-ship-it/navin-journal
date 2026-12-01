@@ -78,3 +78,5 @@ A first genuinely usable Android phone/tablet journal: first launch to unrestric
 2026-12-01: separate schema-3 QA storage isolate and UI-facing operations staged; no consumer activation, tests or APK.
 
 2026-12-01: staged complete text+metadata autosave adapter. No Google cloud expansion, consumer migration, CI or APK.
+
+2026-12-01: fresh-only schema-3 consumer activation boundary, device-envelope reopen and first-run personalization persistence source staged. Main consumer entrypoint still schema 2; no live migration, CI or APK.

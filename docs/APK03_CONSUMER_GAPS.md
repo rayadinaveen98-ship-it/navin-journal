@@ -30,3 +30,5 @@ Build/analyze harness staged; prioritize critical storage checks before expandin
 2026-12-01: isolated metadata worker bridge and regression cases staged; live consumer remains schema 2. Session autosave, key-envelope activation, V4 restore UI and metadata screens still open.
 
 2026-12-01: metadata-aware autosave session and test source staged, local-first scope retained. Consumer activation, rich editor UI, reconciliation and runtime QA pending.
+
+2026-12-01: fresh schema-3 FirstRunPort and background bootstrap staged; no active main.dart switch, existing vault migration, V4 device restore or UI yet.
