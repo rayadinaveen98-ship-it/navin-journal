@@ -3,6 +3,7 @@ import 'package:navin_journal_editor/journal_editor_isolate.dart';
 import '../design/journal_components.dart';
 import '../design/journal_theme.dart';
 import 'editor_route.dart';
+import 'revision_history.dart';
 
 class JournalReader extends StatefulWidget {
   const JournalReader({super.key, required this.worker, required this.entryId,
@@ -24,6 +25,11 @@ class _JournalReaderState extends State<JournalReader> {
       journalName: widget.journalName, entryId: widget.entryId)));
     if (mounted) _reload();
   }
+  Future<void> _history(Map<String, Object?> entry) async {
+    await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) =>
+      RevisionHistory(worker: widget.worker, current: entry, writable: widget.writable)));
+    if (mounted) _reload();
+  }
   @override
   Widget build(BuildContext context) => FutureBuilder<Map<String, Object?>?>(
     future: _entry, builder: (context, s) {
@@ -33,6 +39,7 @@ class _JournalReaderState extends State<JournalReader> {
       return Scaffold(
         backgroundColor: JournalPalette.of(context).paper,
         appBar: AppBar(title: Text(widget.journalName), actions: [
+          if (valid) IconButton(tooltip: 'Version history', icon: const Icon(Icons.history), onPressed: () => _history(entry!)),
           if (valid && widget.writable) TextButton(onPressed: _edit, child: const Text('Edit')),
         ]),
         body: s.connectionState != ConnectionState.done

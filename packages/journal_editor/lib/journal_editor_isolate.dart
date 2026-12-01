@@ -260,6 +260,32 @@ class JournalEditorWorker implements DraftCommitPort {
     );
   }
 
+  /// Consumer QA mutations. All preconditions are checked inside the
+  /// serialized encrypted worker; no diagnostic fixture names are involved.
+  Future<void> changeConsumerJournal({
+    required String journalId, required String expectedName,
+    required bool expectedArchived, required bool expectedTrashed,
+    required String operation, String? newName,
+  }) async {
+    await _send('consumer_change_journal', {
+      'journalId': journalId, 'expectedName': expectedName,
+      'expectedArchived': expectedArchived, 'expectedTrashed': expectedTrashed,
+      'operation': operation, 'newName': newName,
+    });
+  }
+
+  Future<void> changeConsumerEntry({
+    required String entryId, required String journalId,
+    required int expectedVersion, required String operation,
+    String? destinationJournalId, int? revision,
+  }) async {
+    await _send('consumer_change_entry', {
+      'entryId': entryId, 'journalId': journalId,
+      'expectedVersion': expectedVersion, 'operation': operation,
+      'destinationJournalId': destinationJournalId, 'revision': revision,
+    });
+  }
+
   Future<List<Map<String, Object?>>> listEntries({
     String? journalId,
     bool includeTrash = false,
@@ -638,6 +664,80 @@ Future<void> _editorStorageWorker(List<Object> args) async {
             'trashedEntries': everyPage.where((e) =>
                 e['deletedAtMs'] != null).toList(),
           });
+        case 'consumer_change_journal':
+          final targetId = message['journalId'] as String;
+          final all = vault.listJournals(includeTrash: true);
+          final target = all.singleWhere((j) => j['id'] == targetId,
+            orElse: () => throw const JournalUnavailable());
+          final trashed = target['deletedAtMs'] != null;
+          final archived = target['archived'] == true;
+          if (target['name'] != message['expectedName'] ||
+              archived != message['expectedArchived'] ||
+              trashed != message['expectedTrashed']) {
+            throw const JournalConflict();
+          }
+          final op = message['operation'];
+          if (op == 'restore' && trashed) {
+            vault.restoreJournal(targetId);
+          } else {
+            if (trashed) throw const JournalUnavailable();
+            if ((op == 'archive' || op == 'trash') && !archived &&
+                all.where((j) => j['deletedAtMs'] == null && j['archived'] == false).length < 2) {
+              throw const JournalUnavailable();
+            }
+            switch (op) {
+              case 'rename':
+                vault.renameJournal(targetId, message['newName'] as String);
+              case 'archive':
+                if (archived) throw const JournalUnavailable();
+                vault.archiveJournal(targetId, archived: true);
+              case 'unarchive':
+                if (!archived) throw const JournalUnavailable();
+                vault.archiveJournal(targetId, archived: false);
+              case 'trash':
+                vault.trashJournal(targetId);
+              default:
+                throw const JournalUnavailable();
+            }
+          }
+          reply.send({'id': id, 'ok': true});
+        case 'consumer_change_entry':
+          final source = message['journalId'] as String;
+          final entryId = message['entryId'] as String;
+          final expected = message['expectedVersion'] as int;
+          final old = vault.readEntry(entryId);
+          if (old == null || old['journalId'] != source ||
+              old['version'] != expected) throw const JournalConflict();
+          final journals = vault.listJournals();
+          bool writable(String journalId) => journals.any((j) =>
+            j['id'] == journalId && j['archived'] == false);
+          if (!writable(source)) throw const JournalUnavailable();
+          final op = message['operation'];
+          if (op == 'restore' && old['deletedAtMs'] != null) {
+            vault.restoreEntry(entryId);
+          } else {
+            if (old['deletedAtMs'] != null) throw const JournalUnavailable();
+            if (op == 'trash') {
+              vault.trashEntry(entryId, expectedVersion: expected);
+            } else if (op == 'move') {
+              final destination = message['destinationJournalId'] as String;
+              if (!writable(destination) || destination == source) throw const JournalUnavailable();
+              vault.editEntry(id: entryId, expectedVersion: expected, journalId: destination,
+                title: old['title'] as String, body: old['body'] as String,
+                eventAtMs: old['eventAtMs'] as int?);
+            } else if (op == 'restore_revision') {
+              final revision = vault.listRevisions(entryId).singleWhere(
+                (r) => r['version'] == message['revision'],
+                orElse: () => throw const JournalUnavailable());
+              // Restore content/date, not historical journal placement or media.
+              vault.editEntry(id: entryId, expectedVersion: expected, journalId: source,
+                title: revision['title'] as String, body: revision['body'] as String,
+                eventAtMs: revision['eventAtMs'] as int?);
+            } else {
+              throw const JournalUnavailable();
+            }
+          }
+          reply.send({'id': id, 'ok': true});
         case 'load_journal_shelf':
           final journalId = message['journalId'] as String;
           final journals = vault.listJournals(includeTrash: true);

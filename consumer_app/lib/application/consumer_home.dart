@@ -5,6 +5,7 @@ import '../design/journal_navigation.dart';
 import '../design/journal_theme.dart';
 import '../writing/editor_route.dart';
 import '../writing/journal_reader.dart';
+import '../library/journal_library.dart';
 
 /// Real encrypted catalog reads; no seeded entries or fake actions.
 /// Writer and reader use the same encrypted worker; other destinations follow.
@@ -45,6 +46,40 @@ class _ConsumerHomeState extends State<ConsumerHome> {
       writable: journal['archived'] == false)));
     if (mounted) _refresh();
   }
+  bool _creating = false;
+  Future<void> _create() async {
+    if (_creating) return;
+    final name = await askJournalName(context);
+    if (name == null || !mounted || _creating) return;
+    setState(() => _creating = true);
+    try {
+      await widget.worker.createJournal(name);
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Creation not confirmed. Check the library before retrying.')));
+    } finally {
+      if (mounted) { setState(() => _creating = false); _refresh(); }
+    }
+  }
+  Future<void> _openJournal(Map<String, Object?> journal) async {
+    await Navigator.push<void>(context, MaterialPageRoute(builder: (_) =>
+      JournalDetail(worker: widget.worker, journalId: journal['id'] as String)));
+    if (mounted) _refresh();
+  }
+  Future<void> _openTrash() async {
+    await Navigator.push<void>(context, MaterialPageRoute(builder: (_) => JournalTrash(worker: widget.worker)));
+    if (mounted) _refresh();
+  }
+  Future<void> _chooseJournal(List<Map<String, Object?>> rows) async {
+    if (rows.length == 1) { await _write(rows.first); return; }
+    final picked = await showModalBottomSheet<Map<String, Object?>>(context: context,
+      builder: (ctx) => SafeArea(child: ListView(shrinkWrap: true, children: [
+        const ListTile(title: Text('Choose a journal')),
+        for (final j in rows) ListTile(title: Text(j['name'] as String),
+          onTap: () => Navigator.pop(ctx, j)),
+      ])));
+    if (picked != null && mounted) await _write(picked);
+  }
   @override
   Widget build(BuildContext context) {
     final p = JournalPalette.of(context);
@@ -78,7 +113,7 @@ class _ConsumerHomeState extends State<ConsumerHome> {
                 style: JournalTheme.reading(context)),
               const SizedBox(height: 24),
               if (_destination == JournalDestination.today) ...[
-                if (writable.isNotEmpty) JournalAction(label: 'Write an entry', onPressed: () => _write(writable.first)),
+                if (writable.isNotEmpty) JournalAction(label: 'Write an entry', onPressed: () => _chooseJournal(writable)),
                 const SizedBox(height: 24),
                 Text('Recent entries', style: Theme.of(context).textTheme.titleLarge),
                 const SizedBox(height: 12),
@@ -91,17 +126,16 @@ class _ConsumerHomeState extends State<ConsumerHome> {
                     trailing: const Icon(Icons.chevron_right),
                     onTap: () => _read(entry, byId[entry['journalId']]!)))),
               ] else ...[
+                JournalAction(label: 'Create a journal', onPressed: _creating ? null : _create),
+                TextButton(onPressed: _openTrash, child: const Text('Journal Trash')),
                 for (final journal in data.journals) Padding(
                   padding: const EdgeInsets.only(bottom: 12),
-                  child: JournalSurface(child: Row(children: [
-                    Icon(Icons.menu_book_outlined, color: p.action, size: 30),
-                    const SizedBox(width: 16),
-                    Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text(journal['name'] as String, style: Theme.of(context).textTheme.titleLarge),
-                      if (journal['archived'] == true) const Text('Archived'),
-                      if (journal['archived'] == false) TextButton(onPressed: () => _write(journal), child: const Text('Write')),
-                    ])),
-                  ]))),
+                  child: JournalSurface(child: ListTile(contentPadding: EdgeInsets.zero,
+                    onTap: () => _openJournal(journal),
+                    leading: Icon(Icons.menu_book_outlined, color: p.action, size: 30),
+                    title: Text(journal['name'] as String),
+                    subtitle: journal['archived'] == true ? const Text('Archived') : null,
+                    trailing: const Icon(Icons.chevron_right))),
               ],
             ],
           ));
