@@ -13,6 +13,8 @@ cp -R "$ROOT/consumer_app/lib/." "$TARGET/lib/"
 rm -f "$TARGET/test/widget_test.dart"
 cp -R "$ROOT/consumer_app/test/." "$TARGET/test/"
 cp "$ROOT/consumer_app/pubspec.yaml" "$TARGET/pubspec.yaml"
+# Replace the generated lint include (its package is not in consumer pubspec).
+cp "$ROOT/consumer_app/analysis_options.yaml" "$TARGET/analysis_options.yaml"
 # Relative path dependencies remain valid because TARGET is a sibling.
 NATIVE="$TARGET/android/app/src/main/kotlin"
 mkdir -p "$NATIVE/com/navinjournal/navin_journal_consumer" "$NATIVE/com/navinjournal/security/spike"

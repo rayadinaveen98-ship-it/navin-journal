@@ -15,7 +15,7 @@ s = gradle.read_text()
 app_id = "com.navinjournal.navin_journal_consumer"
 if not re.search(r'applicationId\s*=\s*"' + re.escape(app_id) + '"', s):
     raise SystemExit("Unexpected consumer application ID")
-s, n = re.subn(r"minSdk\s*=\s*flutter\.minSdkVersion", "minSdk = 23", s)
+s, n = re.subn(r"minSdk\s*=\s*flutter\.minSdkVersion", "minSdk = maxOf(23, flutter.minSdkVersion)", s)
 if n != 1:
     raise SystemExit("Unexpected minSdk template; review required")
 # Deliberately prevent Android release tasks from compiling a candidate.

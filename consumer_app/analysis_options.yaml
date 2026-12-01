@@ -1,0 +1,15 @@
+# Consumer QA: no template lint package dependency.
+analyzer:
+  language:
+    strict-casts: false
+    strict-inference: false
+    strict-raw-types: false
+  errors:
+    missing_required_param: error
+    missing_return: error
+linter:
+  rules:
+    avoid_print: true
+    avoid_void_async: true
+    cancel_subscriptions: true
+    close_sinks: true
