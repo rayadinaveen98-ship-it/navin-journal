@@ -17,6 +17,8 @@ dependencies:
     path: ../spikes/key_lifecycle
   navin_journal_autosave_spike:
     path: ../spikes/autosave_coordinator
+  navin_journal_recovery_archive_spike:
+    path: ../spikes/recovery_archive
 dev_dependencies:
   flutter_test:
     sdk: flutter

@@ -6,6 +6,8 @@ import '../discovery/entry_queries.dart';
 import '../first_run/onboarding_screen.dart';
 import '../library/journal_library.dart';
 import 'local_preferences.dart';
+import '../recovery/backup_screen.dart';
+import '../recovery/backup_service.dart';
 
 @immutable
 class JournalStatistics {
@@ -118,6 +120,11 @@ class SettingsScreen extends StatelessWidget {
         ListTile(leading: const Icon(Icons.delete_outline), title: const Text('Journal Trash'),
           trailing: const Icon(Icons.chevron_right), onTap: () => Navigator.push<void>(context,
             MaterialPageRoute(builder: (_) => JournalTrash(worker: worker)))),
+        const SizedBox(height: 16),
+        Text('Privacy and recovery', style: Theme.of(context).textTheme.titleLarge),
+        ListTile(leading: const Icon(Icons.shield_outlined), title: const Text('Backup and verification'),
+          trailing: const Icon(Icons.chevron_right), onTap: () => Navigator.push<void>(context,
+            MaterialPageRoute(builder: (_) => BackupScreen(service: BackupService(worker, AndroidBackupDocuments()))))),
         const SizedBox(height: 16),
         Text('Help and about', style: Theme.of(context).textTheme.titleLarge),
         ListTile(leading: const Icon(Icons.auto_stories_outlined), title: const Text('Show app tour'),
