@@ -90,6 +90,15 @@ class MetadataStorageWorker {
     Map<String,dynamic>.from(await _call('discover',filters) as Map);
   Future<Map<String,dynamic>> entry(String id) async =>
     Map<String,dynamic>.from(await _call('entry',{'entryId':id}) as Map);
+  Future<void> purgePage(String id,int version,int deletedAtMs) async{
+    await _call('purge_page',{'entryId':id,'expectedVersion':version,'expectedDeletedAtMs':deletedAtMs});
+  }
+  Future<void> purgeJournal(String id,int deletedAtMs,Map<String,int> versions) async{
+    await _call('purge_journal',{'journalId':id,'expectedDeletedAtMs':deletedAtMs,'expectedVersions':versions});
+  }
+  Future<void> removeMedia(String entryId,int version,String id,String digest) async{
+    await _call('remove_media',{'entryId':entryId,'expectedVersion':version,'id':id,'expectedDigest':digest});
+  }
   Future<void> attachMedia({required String id,required String entryId,required int expectedVersion,
     required String name,required String mime,required Uint8List bytes}) async{
     await _call('attach_media',{'id':id,'entryId':entryId,'expectedVersion':expectedVersion,
@@ -207,6 +216,15 @@ Future<Object?> _dispatchMetadata(MetadataFixtureStore s,String action,Map<Strin
         'attachments':[for(final a in state['attachments'] as List) if(a['entryId']==id)
           Map<String,dynamic>.from(a as Map)..remove('data')],
         'receipts':(state['conflictCopyReceipts'] as List).where((r)=>r['sourceEntryId']==id||r['copyEntryId']==id).toList()};
+    case 'purge_page':
+      await s.purgePage(entryId:str('entryId'),expectedVersion:number('expectedVersion'),
+        expectedDeletedAtMs:number('expectedDeletedAtMs'));return null;
+    case 'purge_journal':
+      await s.purgeJournal(journalId:str('journalId'),expectedDeletedAtMs:number('expectedDeletedAtMs'),
+        expectedVersions:Map<String,int>.from(d['expectedVersions'] as Map));return null;
+    case 'remove_media':
+      await s.removeMedia(entryId:str('entryId'),expectedVersion:number('expectedVersion'),
+        id:str('id'),expectedDigest:str('expectedDigest'));return null;
     case 'attach_media':
       final bytes=(d['bytes'] as TransferableTypedData).materialize().asUint8List();
       try{await s.attachMedia(id:str('id'),entryId:str('entryId'),expectedVersion:number('expectedVersion'),

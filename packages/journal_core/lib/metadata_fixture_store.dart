@@ -310,6 +310,63 @@ class MetadataFixtureStore {
     db.execute('UPDATE journal_profile SET default_journal_id=NULL WHERE default_journal_id=?',[journalId]);
   });
 
+  /// Logical permanent deletion only, never a physical flash-erasure claim.
+  /// Preserve every receipt and unrelated historical reference; refuse when
+  /// deletion would require removing another page's provenance.
+  static void _deletePage(Database db,String id){
+    if(db.select('SELECT operation_id FROM conflict_copy_receipts WHERE source_entry_id=? OR copy_entry_id=?',[id,id]).isNotEmpty){
+      throw const JournalConflict();
+    }
+    db.execute('DELETE FROM entry_annotations WHERE entry_id=?',[id]);
+    db.execute('DELETE FROM attachments WHERE entry_id=?',[id]);
+    db.execute('DELETE FROM revisions WHERE entry_id=?',[id]);
+    db.execute('DELETE FROM entries WHERE id=?',[id]);
+    if(db.updatedRows!=1)throw const JournalConflict();
+  }
+  Future<void> purgePage({required String entryId,required int expectedVersion,required int expectedDeletedAtMs}) =>
+    _mutate((db,before){
+      final row=_entryRow(db,entryId,expectedVersion);
+      if(row['deleted_at_ms']!=expectedDeletedAtMs)throw const JournalConflict();
+      _deletePage(db,entryId);
+      injectFailure?.call('after_purge_page');
+    });
+
+  /// Confirm the exact trash journal AND complete membership/version set.
+  /// A moved page's historical revision may still reference this journal.
+  Future<void> purgeJournal({required String journalId,required int expectedDeletedAtMs,
+    required Map<String,int> expectedVersions}) {
+    final expected=Map<String,int>.of(expectedVersions);
+    return _mutate((db,before){
+      final journals=db.select('SELECT * FROM journals WHERE id=?',[journalId]);
+      if(journals.length!=1||journals.single['deleted_at_ms']!=expectedDeletedAtMs)throw const JournalConflict();
+      final rows=db.select('SELECT id,version FROM entries WHERE journal_id=?',[journalId]);
+      if(rows.length!=expected.length||rows.any((r)=>expected[r['id']]!=r['version']))throw const JournalConflict();
+      if(db.select('SELECT r.entry_id FROM revisions r JOIN entries e ON e.id=r.entry_id WHERE r.journal_id=? AND e.journal_id<>?',[journalId,journalId]).isNotEmpty||
+        db.select('SELECT operation_id FROM conflict_copy_receipts WHERE journal_id=?',[journalId]).isNotEmpty){
+        throw const JournalConflict();
+      }
+      for(final row in rows){_deletePage(db,row['id'] as String);}
+      db.execute('DELETE FROM journal_presentation WHERE journal_id=?',[journalId]);
+      db.execute('DELETE FROM journals WHERE id=?',[journalId]);
+      if(db.updatedRows!=1)throw const JournalConflict();
+      // Preserve order, compact holes in ascending order to avoid collisions.
+      final order=db.select('SELECT journal_id,sort_order FROM journal_presentation ORDER BY sort_order');
+      for(var i=0;i<order.length;i++){
+        if(order[i]['sort_order']!=i)db.execute('UPDATE journal_presentation SET sort_order=? WHERE journal_id=?',[i,order[i]['journal_id']]);
+      }
+      injectFailure?.call('after_purge_journal');
+    });
+  }
+
+  Future<void> removeMedia({required String entryId,required int expectedVersion,
+    required String id,required String expectedDigest})=>_mutate((db,before){
+      final row=_entryRow(db,entryId,expectedVersion);
+      if(row['deleted_at_ms']!=null)throw const JournalConflict();
+      _writable(db,row['journal_id'] as String);
+      db.execute('DELETE FROM attachments WHERE id=? AND entry_id=? AND sha256=?',[id,entryId,expectedDigest]);
+      if(db.updatedRows!=1)throw const JournalConflict();
+    });
+
   /// Attach bytes to a saved entry identity, not a historical text revision.
   /// Stable caller-supplied ID rejects duplicate insertion; no overwrite.
   Future<void> attachMedia({required String id,required String entryId,

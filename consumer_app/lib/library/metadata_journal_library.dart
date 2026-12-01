@@ -7,6 +7,7 @@ import '../writing/metadata_writing_studio.dart';
 import 'journal_library.dart' show askJournalName,confirmJournalAction;
 import 'metadata_library_model.dart';
 import 'metadata_page_reader.dart';
+import '../settings/deletion_confirmation.dart';
 
 /// The four approved cover options share the same editorial geometry.
 /// No custom photos or remote images in this slice.
@@ -65,7 +66,7 @@ class _MetadataJournalLibraryState extends State<MetadataJournalLibrary>{
     if(!_enabled)return;
     setState((){_busy=true;_notice=null;});
     try{await action();}
-    on MetadataWorkerConflict{if(mounted)setState(()=>_notice='The library changed. Review the latest state.');}
+    on MetadataWorkerConflict{if(mounted)setState(()=>_notice='The library changed or the record has linked history that must be preserved. Nothing was silently removed.');}
     catch(_){if(mounted)setState(()=>_notice=widget.worker.requiresReopen?
       'Change not confirmed. Reopen the vault before trying again.':'Change could not be confirmed.');}
     finally{if(mounted){setState(()=>_busy=false);if(!widget.worker.requiresReopen)_reload();}}
@@ -87,6 +88,18 @@ class _MetadataJournalLibraryState extends State<MetadataJournalLibrary>{
   Future<void> _change(MetadataLibraryModel m,Map<String,dynamic> j,String op) async{
     if(!_enabled)return;
     final id=j['id'] as String;
+    if(op=='purge'){
+      final rows=m.entries.where((e)=>e['journalId']==id).toList();
+      final ok=await confirmPermanentDeletion(context,subject:'this journal',
+        detail:'All '+rows.length.toString()+' pages, their versions, formatting and attachments will be removed. Journals linked to another page’s history or conflict receipt cannot be deleted yet.');
+      if(!ok||!mounted||!_enabled)return;
+      await _run(() async{
+        await widget.worker.purgeJournal(id,j['deletedAtMs'] as int,
+          {for(final e in rows)e['id'] as String:e['version'] as int});
+        final verified=await _load();
+        if(verified.journals.any((j)=>j['id']==id))throw StateError('Deletion not confirmed');
+      });return;
+    }
     if(op=='up'||op=='down'){
       final next=m.moveVisible(id,op=='up'?-1:1);
       if(next!=null)await _run(()=>widget.worker.reorder(expectedOrder:m.order,newOrder:next));
@@ -147,7 +160,8 @@ class _MetadataJournalLibraryState extends State<MetadataJournalLibrary>{
                 if(m.profile['defaultJournalId']==j['id'])const Text('Default journal'),
               ])))),
             PopupMenuButton<String>(enabled:_enabled,tooltip:'Journal options',onSelected:(op)=>_change(m,j,op),itemBuilder:(_)=>[
-              if(_trash)const PopupMenuItem(value:'restore',child:Text('Restore journal'))
+              if(_trash)...[const PopupMenuItem(value:'restore',child:Text('Restore journal')),
+                const PopupMenuItem(value:'purge',child:Text('Delete permanently'))]
               else ...[
                 const PopupMenuItem(value:'rename',child:Text('Rename')),
                 if(MetadataLibraryModel.writable(j))...[
@@ -195,6 +209,22 @@ class _MetadataJournalDetailState extends State<MetadataJournalDetail>{
   Future<void> _change(MetadataLibraryModel m,Map<String,dynamic> e,String op) async{
     if(!_enabled)return;
     String? target;
+    if(op=='purge'){
+      final ok=await confirmPermanentDeletion(context,subject:'this page',
+        detail:'Its written content, versions, formatting and attachments will be removed. Pages linked to conflict receipts cannot be permanently deleted yet.');
+      if(!ok||!mounted||!_enabled)return;
+      setState((){_busy=true;_notice=null;});
+      try{
+        await widget.worker.purgePage(e['id'] as String,e['version'] as int,e['deletedAtMs'] as int);
+        final confirmed=await _load();
+        if(confirmed.entries.any((row)=>row['id']==e['id']))throw StateError('Deletion not confirmed');
+      }on MetadataWorkerConflict{
+        if(mounted)setState(()=>_notice='Page changed or has a conflict receipt. Deletion refused.');
+      }catch(_){
+        if(mounted)setState(()=>_notice='Deletion not confirmed. Review the saved state before trying again.');
+      }finally{if(mounted){setState(()=>_busy=false);if(!widget.worker.requiresReopen)_reload();}}
+      return;
+    }
     if(op=='move'||op=='restore'){
       final choices=m.journals.where(MetadataLibraryModel.writable)
         .where((j)=>op=='restore'||j['id']!=widget.journalId).toList();
@@ -236,7 +266,8 @@ class _MetadataJournalDetailState extends State<MetadataJournalDetail>{
           onTap:_enabled&&!_trash&&j['deletedAtMs']==null?()=>_read(j,e):null,
           trailing:(_trash||writable)?PopupMenuButton<String>(enabled:_enabled,tooltip:'Page options',
             onSelected:(op)=>_change(m,e,op),itemBuilder:(_)=>[
-              if(_trash)const PopupMenuItem(value:'restore',child:Text('Restore page'))
+              if(_trash)...[const PopupMenuItem(value:'restore',child:Text('Restore page')),
+                const PopupMenuItem(value:'purge',child:Text('Delete permanently'))]
               else ...[
                 if(m.journals.any((x)=>MetadataLibraryModel.writable(x)&&x['id']!=widget.journalId))
                   const PopupMenuItem(value:'move',child:Text('Move to journal')),

@@ -6,6 +6,7 @@ import '../writing/metadata_writing_studio.dart';
 import '../writing/rich_body_controller.dart';
 import 'journal_library.dart' show confirmJournalAction;
 import 'metadata_media.dart';
+import '../settings/deletion_confirmation.dart';
 
 class MetadataPageReader extends StatefulWidget{
   const MetadataPageReader({super.key,required this.worker,required this.entryId,
@@ -58,6 +59,19 @@ class _MetadataPageReaderState extends State<MetadataPageReader>{
     catch(_){if(mounted)setState(()=>_notice=widget.worker.requiresReopen?
       'Attachment not confirmed. Reopen and check the page before trying again.':
       'Could not import this file. Check format, 2 MiB limit and available journal space.');}
+    finally{if(mounted){setState(()=>_busy=false);if(!widget.worker.requiresReopen)_reload();}}
+  }
+  Future<void> _removeMedia(Map entry,Map row) async{
+    if(!_enabled||!widget.writable)return;
+    if(!await confirmPermanentDeletion(context,subject:'this attachment',
+      detail:'The saved attachment will be removed. Written content and revision history stay intact.'))return;
+    if(!mounted||!_enabled)return;
+    setState((){_busy=true;_notice=null;});
+    try{
+      await widget.worker.removeMedia(widget.entryId,entry['version'] as int,row['id'] as String,row['sha256'] as String);
+      final verified=await widget.worker.entry(widget.entryId);
+      if((verified['attachments'] as List).any((a)=>a['id']==row['id']))throw StateError('Removal not confirmed');
+    }catch(_){if(mounted)setState(()=>_notice='Attachment removal not confirmed. Review the saved state.');}
     finally{if(mounted){setState(()=>_busy=false);if(!widget.worker.requiresReopen)_reload();}}
   }
   Future<void> _media(Map row) async{
@@ -116,7 +130,9 @@ class _MetadataPageReaderState extends State<MetadataPageReader>{
       for(final row in state['attachments'] as List? ?? const [])ListTile(contentPadding:EdgeInsets.zero,
         leading:Icon((row['mime'] as String).startsWith('image/')?Icons.image_outlined:Icons.audio_file_outlined),
         title:Text(row['name'] as String),subtitle:Text(row['mime'] as String),
-        trailing:const Icon(Icons.chevron_right),onTap:_enabled?()=>_media(row as Map):null),
+        trailing:widget.writable?IconButton(tooltip:'Remove attachment',icon:const Icon(Icons.delete_outline),
+          onPressed:_enabled?()=>_removeMedia(entry,row as Map):null):const Icon(Icons.chevron_right),
+        onTap:_enabled?()=>_media(row as Map):null),
     ]);
   }
 }

@@ -98,3 +98,5 @@ A first genuinely usable Android phone/tablet journal: first launch to unrestric
 2026-12-01: advanced editor known-conflict review and preserve-both route integrated; unknown-ACK reopen, durable draft recovery and runtime tests pending.
 
 2026-12-01: saved-page photo/audio picker, encrypted attachment persistence and preview/playback source connected. Limits retained. No CI or APK; native runtime and remaining media/QA gates open.
+
+2026-12-01: eligible permanent deletion from Trash and saved attachment removal staged, with explicit confirmation, dependency guards and readback. Full-vault erase and app lock remain open; no runtime QA or APK.
