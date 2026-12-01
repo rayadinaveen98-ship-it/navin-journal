@@ -82,3 +82,5 @@ A first genuinely usable Android phone/tablet journal: first launch to unrestric
 2026-12-01: fresh-only schema-3 consumer activation boundary, device-envelope reopen and first-run personalization persistence source staged. Main consumer entrypoint still schema 2; no live migration, CI or APK.
 
 2026-12-01: actual metadata editor UI and formatting controller staged with unit test source; no active shell switch, CI, APK or runtime verification.
+
+2026-12-01: journal customization and reader source staged with catalog projection tests. No main switch, runtime tests or APK.

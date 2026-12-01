@@ -1,0 +1,104 @@
+import 'package:flutter/material.dart';
+import 'package:navin_journal_editor/metadata_storage_worker.dart';
+import '../design/journal_components.dart';
+import '../design/journal_theme.dart';
+import '../writing/metadata_writing_studio.dart';
+import '../writing/rich_body_controller.dart';
+import 'journal_library.dart' show confirmJournalAction;
+
+class MetadataPageReader extends StatefulWidget{
+  const MetadataPageReader({super.key,required this.worker,required this.entryId,
+    required this.journalId,required this.journalName,required this.writable});
+  final MetadataStorageWorker worker;
+  final String entryId,journalId,journalName;
+  final bool writable;
+  @override State<MetadataPageReader> createState()=>_MetadataPageReaderState();
+}
+class _MetadataPageReaderState extends State<MetadataPageReader>{
+  late Future<Map<String,dynamic>> _read;
+  bool _busy=false;
+  String? _notice;
+  @override void initState(){super.initState();_read=widget.worker.entry(widget.entryId);}
+  void _reload(){if(mounted)setState(()=>_read=widget.worker.entry(widget.entryId));}
+  bool get _enabled=>!_busy&&!widget.worker.requiresReopen;
+  Future<void> _edit() async{
+    if(!_enabled)return;
+    await Navigator.push(context,MaterialPageRoute(builder:(_)=>MetadataEditorRoute(worker:widget.worker,
+      journalId:widget.journalId,journalName:widget.journalName,entryId:widget.entryId)));
+    if(mounted)_reload();
+  }
+  Future<void> _history(Map<String,dynamic> state) async{
+    final history=(state['revisions'] as List).reversed.toList();
+    final selected=await Navigator.push<int>(context,MaterialPageRoute(builder:(routeContext)=>Scaffold(
+      appBar:AppBar(title:const Text('Version history')),body:JournalPage(child:Column(
+        crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+          if(history.isEmpty)const Text('No previous versions yet.'),
+          for(final row in history)Padding(padding:const EdgeInsets.only(bottom:12),child:JournalSurface(child:Column(
+            crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+              Text('Version '+row['version'].toString(),style:Theme.of(context).textTheme.titleLarge),
+              Text(row['title'] as String),
+              MetadataReadBody(body:row['body'] as String,spans:_spans(state,row['version'] as int)),
+              if(widget.writable)TextButton(onPressed:()=>Navigator.pop(routeContext,row['version'] as int),child:const Text('Restore this version')),
+            ]))),
+        ])))));
+    if(selected==null||!mounted||!_enabled)return;
+    if(!await confirmJournalAction(context,'Restore version?','The current version stays in history.'))return;
+    if(!mounted||!_enabled)return;
+    setState((){_busy=true;_notice=null;});
+    try{await widget.worker.changeEntry({'entryId':widget.entryId,'expectedVersion':state['entry']['version'],
+      'operation':'restore_revision','revision':selected});}
+    catch(_){if(mounted)setState(()=>_notice='Restore not confirmed. Review the saved state before trying again.');}
+    finally{if(mounted){setState(()=>_busy=false);if(!widget.worker.requiresReopen)_reload();}}
+  }
+  static Map? _annotation(Map<String,dynamic> state,int version){
+    for(final row in state['annotations'] as List){if(row['version']==version)return row as Map;}
+    return null;
+  }
+  static List<Map<String,dynamic>> _spans(Map<String,dynamic> state,int version)=>[
+    for(final item in _annotation(state,version)?['spans'] as List? ?? const [])
+      Map<String,dynamic>.from(item as Map),
+  ];
+  @override Widget build(BuildContext context)=>FutureBuilder<Map<String,dynamic>>(future:_read,builder:(context,s){
+    final state=s.data;
+    final entry=state?['entry'] as Map?;
+    final valid=s.connectionState==ConnectionState.done&&!s.hasError&&entry!=null&&
+      entry['journalId']==widget.journalId&&entry['deletedAtMs']==null;
+    return Scaffold(backgroundColor:JournalPalette.of(context).paper,appBar:AppBar(title:Text(widget.journalName),actions:[
+      if(valid)IconButton(tooltip:'Version history',onPressed:_enabled?()=>_history(state!):null,icon:const Icon(Icons.history)),
+      if(valid&&widget.writable)TextButton(onPressed:_enabled?_edit:null,child:const Text('Edit')),
+    ]),body:s.connectionState!=ConnectionState.done?const Center(child:CircularProgressIndicator()):
+      !valid?JournalPage(child:JournalMessage(icon:Icons.error_outline,title:'Page unavailable',description:'No data was replaced.',
+        actionLabel:'Reload',onAction:_enabled?_reload:null)):
+      JournalPage(child:_page(state!,entry!)));
+  });
+  Widget _page(Map<String,dynamic> state,Map entry){
+    final a=_annotation(state,entry['version'] as int);
+    return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+      if(_notice!=null)Text(_notice!,style:TextStyle(color:JournalPalette.of(context).error)),
+      Text(MaterialLocalizations.of(context).formatFullDate(DateTime.fromMillisecondsSinceEpoch(
+        (entry['eventAtMs']??entry['createdAtMs']) as int))),
+      const SizedBox(height:16),if((entry['title'] as String).isNotEmpty)
+        Text(entry['title'] as String,style:Theme.of(context).textTheme.headlineLarge),
+      const SizedBox(height:16),
+      MetadataReadBody(body:entry['body'] as String,spans:_spans(state,entry['version'] as int)),
+      const SizedBox(height:20),Wrap(spacing:8,runSpacing:8,children:[
+        if(a?['favorite']==true)const Chip(avatar:Icon(Icons.star_outline),label:Text('Favorite')),
+        if(a?['mood']!=null)Chip(label:Text(a!['mood'] as String)),
+        for(final tag in a?['tags'] as List? ?? const [])Chip(label:Text(tag as String)),
+      ]),
+    ]);
+  }
+}
+
+/// Same rendering implementation as the editor, without an editable field.
+class MetadataReadBody extends StatelessWidget{
+  const MetadataReadBody({super.key,required this.body,required this.spans});
+  final String body;
+  final List<Map<String,dynamic>> spans;
+  @override Widget build(BuildContext context){
+    final controller=RichBodyController(body,spans);
+    try{return SelectableText.rich(controller.buildTextSpan(context:context,
+      style:JournalTheme.reading(context),withComposing:false));}
+    finally{controller.dispose();}
+  }
+}
