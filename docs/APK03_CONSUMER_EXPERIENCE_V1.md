@@ -70,3 +70,5 @@ A first genuinely usable Android phone/tablet journal: first launch to unrestric
 2026-12-01: schema-3 fixture migration source staged; normal consumer paths remain schema 2. No live migration, tests or APK executed.
 
 2026-12-01: staged versioned annotation and personalization fixture storage operations and tests. No live activation, CI or APK.
+
+2026-12-01: metadata-aware fixture lifecycle transactions and regression cases staged. No active schema migration, CI or APK.

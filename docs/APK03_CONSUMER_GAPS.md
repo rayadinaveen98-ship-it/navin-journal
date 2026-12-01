@@ -22,3 +22,5 @@ Build/analyze harness staged; prioritize critical storage checks before expandin
 2026-12-01: isolated schema 3 prepare/inspect staged with temporary write freeze. Metadata CRUD, full archive integration, activation and validation pending.
 
 2026-12-01: offline fixture metadata edit/profile/cover/order transactions staged. Normal consumer still schema 2; full lifecycle mutations and V4 restore integration pending.
+
+2026-12-01: fixture entry/journal lifecycle and conflict-copy metadata preservation staged; full V4 restore and consumer integration pending. Tests not executed.

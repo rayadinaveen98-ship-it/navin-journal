@@ -152,4 +152,205 @@ class MetadataFixtureStore {
       }
     });
   }
+
+  static void _putAnnotation(Database db,String id,int version,Map<String,dynamic> data) {
+    if(data['mood']==null && (data['tags'] as List).isEmpty &&
+        data['favorite']==false && (data['spans'] as List).isEmpty)return;
+    db.execute('''INSERT INTO entry_annotations(entry_id,version,mood,tags_json,favorite,spans_json)
+      VALUES(?,?,?,?,?,?)''',[id,version,data['mood'],jsonEncode(data['tags']),
+      data['favorite']==true?1:0,jsonEncode(data['spans'])]);
+  }
+  static Map<String,dynamic> _input(String? mood,List<String> tags,bool favorite,List<Map<String,dynamic>> spans) {
+    if(tags.length>ProductSnapshotV4Codec.maxTags || spans.length>ProductSnapshotV4Codec.maxSpans) {
+      throw const JournalUnavailable();
+    }
+    final raw=jsonEncode({'mood':mood,'tags':tags,'favorite':favorite,'spans':spans});
+    if(utf8.encode(raw).length>ProductSnapshotCodec.maxPayloadBytes)throw const JournalUnavailable();
+    return jsonDecode(raw) as Map<String,dynamic>;
+  }
+  static void _checkId(String id) {
+    if(!RegExp(r'^[a-f0-9]{32}$').hasMatch(id))throw const JournalUnavailable();
+  }
+  static Row _entryRow(Database db,String id,int expected) {
+    final rows=db.select('SELECT * FROM entries WHERE id=?',[id]);
+    if(rows.length!=1)throw const JournalUnavailable();
+    if(rows.single['version']!=expected)throw const JournalConflict();
+    return rows.single;
+  }
+  void _revise(Database db,Row old) {
+    db.execute('''INSERT INTO revisions(entry_id,version,journal_id,title,body,event_at_ms,updated_at_ms)
+      VALUES(?,?,?,?,?,?,?)''',[old['id'],old['version'],old['journal_id'],old['title'],
+      old['body'],old['event_at_ms'],old['updated_at_ms']]);
+    injectFailure?.call('after_metadata_revision');
+  }
+
+  /// Caller retains an opaque ID before the first request. A duplicate ID
+  /// is refused, never replaced. On unknown ACK read by this same ID.
+  Future<void> createEntry({
+    required String entryId,required String journalId,required String title,
+    required String body,required int? eventAtMs,required String? mood,
+    required List<String> tags,required bool favorite,required List<Map<String,dynamic>> spans,
+  }) {
+    _checkId(entryId);
+    JournalVault._checkText(title,body);
+    final data=_input(mood,tags,favorite,spans);
+    return _mutate((db,before){
+      _writable(db,journalId);
+      if(db.select('SELECT id FROM entries WHERE id=?',[entryId]).isNotEmpty)throw const JournalConflict();
+      final now=JournalVault._now();
+      db.execute('''INSERT INTO entries(id,journal_id,title,body,created_at_ms,updated_at_ms,event_at_ms,version,deleted_at_ms)
+        VALUES(?,?,?,?,?,?,?,1,NULL)''',[entryId,journalId,title,body,now,now,eventAtMs]);
+      _putAnnotation(db,entryId,1,data);
+    });
+  }
+
+  /// Moving/trashing/restoring copies the exact current annotation to the
+  /// next version. Historical restore copies the selected version instead.
+  /// Media and conflict receipts stay attached to original entry identity.
+  Future<int> changeEntry({
+    required String entryId,required int expectedVersion,required String operation,
+    String? destinationJournalId,int? revision,
+  }) => _mutate((db,before){
+    final old=_entryRow(db,entryId,expectedVersion);
+    final source=old['journal_id'] as String;
+    final deleted=old['deleted_at_ms'] as int?;
+    var target=source;
+    var title=old['title'] as String;
+    var body=old['body'] as String;
+    var event=old['event_at_ms'] as int?;
+    var tombstone=deleted;
+    var annotation=_annotation(before,entryId,expectedVersion);
+    final now=max(JournalVault._now(),old['updated_at_ms'] as int);
+    if(operation=='restore'){
+      if(deleted==null)throw const JournalUnavailable();
+      target=destinationJournalId??source;
+      _writable(db,target);
+      tombstone=null;
+    } else {
+      if(deleted!=null)throw const JournalUnavailable();
+      _writable(db,source);
+      if(operation=='move'){
+        if(destinationJournalId==null || destinationJournalId==source)throw const JournalUnavailable();
+        target=destinationJournalId;
+        _writable(db,target);
+      }else if(operation=='trash'){
+        tombstone=max(now,old['created_at_ms'] as int);
+      }else if(operation=='restore_revision'){
+        final rows=db.select('SELECT * FROM revisions WHERE entry_id=? AND version=?',[entryId,revision]);
+        if(rows.length!=1)throw const JournalUnavailable();
+        final historical=rows.single;
+        title=historical['title'] as String;
+        body=historical['body'] as String;
+        event=historical['event_at_ms'] as int?;
+        annotation=_annotation(before,entryId,revision!);
+      }else{throw const JournalUnavailable();}
+    }
+    _revise(db,old);
+    final next=expectedVersion+1;
+    db.execute('''UPDATE entries SET journal_id=?,title=?,body=?,event_at_ms=?,updated_at_ms=?,version=?,deleted_at_ms=?
+      WHERE id=? AND version=?''',[target,title,body,event,now,next,tombstone,entryId,expectedVersion]);
+    if(db.updatedRows!=1)throw const JournalConflict();
+    _putAnnotation(db,entryId,next,annotation);
+    return next;
+  });
+
+  Future<void> createJournal({required String journalId,required String name,required String cover}) {
+    _checkId(journalId);
+    final clean=JournalVault._name(name);
+    return _mutate((db,before){
+      if(db.select('SELECT id FROM journals WHERE id=?',[journalId]).isNotEmpty)throw const JournalConflict();
+      final order=db.select('SELECT COALESCE(MAX(sort_order),-1)+1 AS n FROM journal_presentation').single['n'] as int;
+      if(order>=ProductSnapshotCodec.maxJournals)throw const JournalUnavailable();
+      db.execute('INSERT INTO journals(id,name,archived,created_at_ms) VALUES(?,?,0,?)',
+        [journalId,clean,JournalVault._now()]);
+      db.execute('INSERT INTO journal_presentation(journal_id,cover,sort_order) VALUES(?,?,?)',[journalId,cover,order]);
+    });
+  }
+
+  /// Compare existing identity and state. Clear default atomically when
+  /// archive/trash makes it unwritable. Never remove presentation on Trash.
+  Future<void> changeJournal({
+    required String journalId,required String expectedName,required bool expectedArchived,
+    required int? expectedDeletedAtMs,required String operation,String? name,
+  }) => _mutate((db,before){
+    final rows=db.select('SELECT * FROM journals WHERE id=?',[journalId]);
+    if(rows.length!=1)throw const JournalUnavailable();
+    final row=rows.single;
+    if(row['name']!=expectedName || (row['archived']==1)!=expectedArchived ||
+        row['deleted_at_ms']!=expectedDeletedAtMs)throw const JournalConflict();
+    if(operation=='restore'){
+      if(expectedDeletedAtMs==null)throw const JournalUnavailable();
+      db.execute('UPDATE journals SET deleted_at_ms=NULL WHERE id=?',[journalId]);
+      return;
+    }
+    if(expectedDeletedAtMs!=null)throw const JournalUnavailable();
+    if(operation=='rename'){
+      if(name==null)throw const JournalUnavailable();
+      db.execute('UPDATE journals SET name=? WHERE id=?',[JournalVault._name(name),journalId]);
+      return;
+    }
+    if(operation=='unarchive'){
+      db.execute('UPDATE journals SET archived=0 WHERE id=?',[journalId]);
+      return;
+    }
+    if(operation!='archive' && operation!='trash')throw const JournalUnavailable();
+    if(!expectedArchived){
+      final others=db.select('SELECT COUNT(*) AS n FROM journals WHERE archived=0 AND deleted_at_ms IS NULL AND id<>?',[journalId]).single['n'] as int;
+      if(others==0)throw const JournalUnavailable();
+    }
+    if(operation=='archive'){
+      db.execute('UPDATE journals SET archived=1 WHERE id=?',[journalId]);
+    }else{
+      db.execute('UPDATE journals SET deleted_at_ms=? WHERE id=?',
+        [max(JournalVault._now(),row['created_at_ms'] as int),journalId]);
+    }
+    db.execute('UPDATE journal_profile SET default_journal_id=NULL WHERE default_journal_id=?',[journalId]);
+  });
+
+  /// Preserve an explicitly supplied losing draft only after checking the
+  /// exact competing version. One durable operation receipt, same transaction.
+  /// Retries verify the already-created copy; they never create a second one.
+  Future<String> preserveConflictCopy({
+    required String operationId,required String sourceEntryId,required String journalId,
+    required int expectedOriginalVersion,required int competingVersion,
+    required String title,required String body,required int? eventAtMs,
+    required String? mood,required List<String> tags,required bool favorite,
+    required List<Map<String,dynamic>> spans,
+  }) {
+    if(!RegExp(r'^[A-Za-z0-9_-]{16,64}$').hasMatch(operationId) ||
+        expectedOriginalVersion<1 || competingVersion<=expectedOriginalVersion)throw const JournalConflict();
+    JournalVault._checkText(title,body);
+    final annotation=_input(mood,tags,favorite,spans);
+    return _mutate((db,before){
+      final receipts=db.select('SELECT * FROM conflict_copy_receipts WHERE operation_id=?',[operationId]);
+      if(receipts.isNotEmpty){
+        final receipt=receipts.single;
+        if(receipt['source_entry_id']!=sourceEntryId || receipt['journal_id']!=journalId ||
+            receipt['source_expected_version']!=expectedOriginalVersion ||
+            receipt['source_competing_version']!=competingVersion)throw const JournalConflict();
+        final copyId=receipt['copy_entry_id'] as String;
+        final copy=_entryRow(db,copyId,1);
+        final data=_annotation(before,copyId,1);
+        if(copy['deleted_at_ms']!=null || copy['journal_id']!=journalId ||
+            copy['title']!=title || copy['body']!=body || copy['event_at_ms']!=eventAtMs ||
+            !['mood','tags','favorite','spans'].every((f)=>jsonEncode(data[f])==jsonEncode(annotation[f]))) {
+          throw const JournalConflict();
+        }
+        return copyId;
+      }
+      final source=_entryRow(db,sourceEntryId,competingVersion);
+      if(source['journal_id']!=journalId || source['deleted_at_ms']!=null)throw const JournalUnavailable();
+      _writable(db,journalId);
+      final copyId=JournalVault._id();
+      final now=max(JournalVault._now(),source['created_at_ms'] as int);
+      db.execute('''INSERT INTO entries(id,journal_id,title,body,created_at_ms,updated_at_ms,event_at_ms,version,deleted_at_ms)
+        VALUES(?,?,?,?,?,?,?,1,NULL)''',[copyId,journalId,title,body,now,now,eventAtMs]);
+      _putAnnotation(db,copyId,1,annotation);
+      injectFailure?.call('after_metadata_conflict_copy');
+      db.execute('''INSERT INTO conflict_copy_receipts(operation_id,source_entry_id,source_expected_version,
+        source_competing_version,copy_entry_id,journal_id,created_at_ms) VALUES(?,?,?,?,?,?,?)''',
+        [operationId,sourceEntryId,expectedOriginalVersion,competingVersion,copyId,journalId,now]);
+      return copyId;
+    });
+  }
 }
