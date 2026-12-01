@@ -3,9 +3,11 @@ import 'package:navin_journal_editor/journal_editor_isolate.dart';
 import '../design/journal_components.dart';
 import '../design/journal_navigation.dart';
 import '../design/journal_theme.dart';
+import '../writing/editor_route.dart';
+import '../writing/journal_reader.dart';
 
 /// Real encrypted catalog reads; no seeded entries or fake actions.
-/// Writer and additional destinations will be connected in later stages.
+/// Writer and reader use the same encrypted worker; other destinations follow.
 class ConsumerHome extends StatefulWidget {
   const ConsumerHome({super.key, required this.worker});
   final JournalEditorWorker worker;
@@ -30,6 +32,19 @@ class _ConsumerHomeState extends State<ConsumerHome> {
     return _Library(journals, entries);
   }
   void _refresh() => setState(() => _library = _load());
+  Future<void> _write(Map<String, Object?> journal) async {
+    await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => EditorRoute(
+      worker: widget.worker, journalId: journal['id'] as String,
+      journalName: journal['name'] as String)));
+    if (mounted) _refresh();
+  }
+  Future<void> _read(Map<String, Object?> entry, Map<String, Object?> journal) async {
+    await Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => JournalReader(
+      worker: widget.worker, entryId: entry['id'] as String,
+      journalId: journal['id'] as String, journalName: journal['name'] as String,
+      writable: journal['archived'] == false)));
+    if (mounted) _refresh();
+  }
   @override
   Widget build(BuildContext context) {
     final p = JournalPalette.of(context);
@@ -51,6 +66,8 @@ class _ConsumerHomeState extends State<ConsumerHome> {
               isError: true, actionLabel: 'Try again', onAction: _refresh));
           }
           final data = snapshot.data!;
+          final writable = data.journals.where((j) => j['archived'] == false).toList();
+          final byId = {for (final j in data.journals) j['id']: j};
           return JournalPage(child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Text(_destination == JournalDestination.today ? 'A little time for yourself.' : 'Your personal library',
@@ -61,14 +78,18 @@ class _ConsumerHomeState extends State<ConsumerHome> {
                 style: JournalTheme.reading(context)),
               const SizedBox(height: 24),
               if (_destination == JournalDestination.today) ...[
+                if (writable.isNotEmpty) JournalAction(label: 'Write an entry', onPressed: () => _write(writable.first)),
+                const SizedBox(height: 24),
                 Text('Recent entries', style: Theme.of(context).textTheme.titleLarge),
                 const SizedBox(height: 12),
                 if (data.entries.isEmpty) const JournalMessage(icon: Icons.book_outlined,
                   title: 'A new page awaits', description: 'There are no saved entries yet.'),
                 for (final entry in data.entries.take(12)) Padding(
                   padding: const EdgeInsets.only(bottom: 12),
-                  child: JournalSurface(child: Text(_entryTitle(entry),
-                    style: Theme.of(context).textTheme.titleLarge))),
+                  child: JournalSurface(child: ListTile(contentPadding: EdgeInsets.zero,
+                    title: Text(_entryTitle(entry), style: Theme.of(context).textTheme.titleLarge),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => _read(entry, byId[entry['journalId']]!)))),
               ] else ...[
                 for (final journal in data.journals) Padding(
                   padding: const EdgeInsets.only(bottom: 12),
@@ -78,6 +99,7 @@ class _ConsumerHomeState extends State<ConsumerHome> {
                     Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                       Text(journal['name'] as String, style: Theme.of(context).textTheme.titleLarge),
                       if (journal['archived'] == true) const Text('Archived'),
+                      if (journal['archived'] == false) TextButton(onPressed: () => _write(journal), child: const Text('Write')),
                     ])),
                   ]))),
               ],
