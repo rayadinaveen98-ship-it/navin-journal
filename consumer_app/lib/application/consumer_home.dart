@@ -8,12 +8,15 @@ import '../writing/journal_reader.dart';
 import '../library/journal_library.dart';
 import '../discovery/entry_queries.dart';
 import '../discovery/discovery_screens.dart';
+import '../settings/local_preferences.dart';
+import '../settings/profile_screen.dart';
 
 /// Real encrypted catalog reads; no seeded entries or fake actions.
 /// Writer and reader use the same encrypted worker; other destinations follow.
 class ConsumerHome extends StatefulWidget {
-  const ConsumerHome({super.key, required this.worker});
+  const ConsumerHome({super.key, required this.worker, required this.preferences});
   final JournalEditorWorker worker;
+  final PreferencesController preferences;
   @override
   State<ConsumerHome> createState() => _ConsumerHomeState();
 }
@@ -80,13 +83,19 @@ class _ConsumerHomeState extends State<ConsumerHome> {
       ])));
     if (picked != null && mounted) await _write(picked);
   }
+  Future<void> _openProfile() async {
+    await Navigator.push<void>(context, MaterialPageRoute(builder: (_) =>
+      ProfileScreen(worker: widget.worker, preferences: widget.preferences)));
+    if (mounted) _refresh();
+  }
   @override
   Widget build(BuildContext context) {
     final p = JournalPalette.of(context);
     return Scaffold(
       appBar: AppBar(title: Text(_destination.label),
         actions: [IconButton(onPressed: _refresh, tooltip: 'Refresh journals',
-          icon: const Icon(Icons.refresh))]),
+          icon: const Icon(Icons.refresh)), IconButton(tooltip: 'Your profile',
+            onPressed: _openProfile, icon: const Icon(Icons.account_circle_outlined))]),
       body: JournalNavigation(
         selected: _destination, onSelected: (v) => setState(() => _destination = v),
         child: FutureBuilder<_Library>(future: _library, builder: (context, snapshot) {

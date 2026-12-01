@@ -70,6 +70,15 @@ class JournalPalette extends ThemeExtension<JournalPalette> {
   }
 }
 
+@immutable
+class JournalReadingStyle extends ThemeExtension<JournalReadingStyle> {
+  const JournalReadingStyle(this.size);
+  final double size;
+  @override JournalReadingStyle copyWith({double? size}) => JournalReadingStyle(size ?? this.size);
+  @override JournalReadingStyle lerp(covariant JournalReadingStyle? other, double t) =>
+    other == null ? this : JournalReadingStyle(size + (other.size - size) * t);
+}
+
 /// Font assets require a licensed, bundled set before final visual signoff.
 /// Until then Android's platform serif and sans fallback are used offline.
 abstract final class JournalTheme {
@@ -79,10 +88,10 @@ abstract final class JournalTheme {
   static const double expandedBreakpoint = 840;
   static const Duration transition = Duration(milliseconds: 180);
 
-  static ThemeData light() => _make(Brightness.light, JournalPalette.light);
-  static ThemeData dark() => _make(Brightness.dark, JournalPalette.dark);
+  static ThemeData light({double readingSize = 18}) => _make(Brightness.light, JournalPalette.light, readingSize);
+  static ThemeData dark({double readingSize = 18}) => _make(Brightness.dark, JournalPalette.dark, readingSize);
 
-  static ThemeData _make(Brightness brightness, JournalPalette p) {
+  static ThemeData _make(Brightness brightness, JournalPalette p, double readingSize) {
     final base = ThemeData(
       useMaterial3: true, brightness: brightness,
       colorScheme: ColorScheme.fromSeed(
@@ -95,7 +104,7 @@ abstract final class JournalTheme {
         error: p.error, onError: p.canvas,
       ),
       scaffoldBackgroundColor: p.canvas,
-      extensions: <ThemeExtension<dynamic>>[p],
+      extensions: <ThemeExtension<dynamic>>[p, JournalReadingStyle(readingSize)],
       visualDensity: VisualDensity.standard,
       materialTapTargetSize: MaterialTapTargetSize.padded,
     );
@@ -141,8 +150,8 @@ abstract final class JournalTheme {
     );
   }
 
-  static TextStyle reading(BuildContext context, {double size = 18}) =>
-    TextStyle(fontFamily: 'serif', fontSize: size, height: 1.65,
+  static TextStyle reading(BuildContext context, {double? size}) =>
+    TextStyle(fontFamily: 'serif', fontSize: size ?? Theme.of(context).extension<JournalReadingStyle>()?.size ?? 18, height: 1.65,
       color: JournalPalette.of(context).ink);
 
   static Duration motion(BuildContext context) =>

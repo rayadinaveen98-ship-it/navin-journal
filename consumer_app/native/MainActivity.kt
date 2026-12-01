@@ -20,6 +20,7 @@ class MainActivity : FlutterActivity() {
     private val handler = Handler(Looper.getMainLooper())
     private var keyChannel: MethodChannel? = null
     private var storageChannel: MethodChannel? = null
+    private var preferencesChannel: MethodChannel? = null
 
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
@@ -29,6 +30,41 @@ class MainActivity : FlutterActivity() {
         storageChannel?.setMethodCallHandler { call, result ->
             if (call.method == "getPrivateRoot") result.success(noBackupFilesDir.absolutePath)
             else result.notImplemented()
+        }
+        preferencesChannel = MethodChannel(messenger, "navin_journal/consumer_preferences_v1")
+        preferencesChannel?.setMethodCallHandler { call, result ->
+            if (call.method !in setOf("read", "write")) {
+                result.notImplemented()
+                return@setMethodCallHandler
+            }
+            try {
+                executor.execute {
+                    try {
+                        val prefs = getSharedPreferences("journal_display_v1", MODE_PRIVATE)
+                        if (call.method == "read") {
+                            val values = mapOf(
+                                "appearance" to prefs.getString("appearance", "system"),
+                                "textSize" to prefs.getInt("textSize", 18),
+                                "reduceMotion" to prefs.getBoolean("reduceMotion", false))
+                            handler.post { result.success(values) }
+                        } else {
+                            val appearance = call.argument<String>("appearance")
+                            val size = call.argument<Int>("textSize")
+                            val motion = call.argument<Boolean>("reduceMotion")
+                            require(appearance in setOf("system", "light", "dark") &&
+                                size in setOf(16, 18, 20, 22) && motion != null)
+                            val committed = prefs.edit().putString("appearance", appearance)
+                                .putInt("textSize", size!!).putBoolean("reduceMotion", motion!!).commit()
+                            if (!committed) throw IllegalStateException("Preferences not committed")
+                            handler.post { result.success(null) }
+                        }
+                    } catch (_: Exception) {
+                        handler.post { result.error("PREFS_UNAVAILABLE", "Display preferences unavailable", null) }
+                    }
+                }
+            } catch (_: RejectedExecutionException) {
+                result.error("PREFS_UNAVAILABLE", "Display preferences unavailable", null)
+            }
         }
         keyChannel = MethodChannel(messenger, "navin_journal/security_key_wrap_v1")
         keyChannel?.setMethodCallHandler { call, result ->
@@ -82,6 +118,7 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         keyChannel?.setMethodCallHandler(null)
         storageChannel?.setMethodCallHandler(null)
+        preferencesChannel?.setMethodCallHandler(null)
         executor.shutdown()
         super.onDestroy()
     }

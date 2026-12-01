@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'settings/local_preferences.dart';
 import 'data/consumer_vault.dart';
 import 'first_run/first_run_controller.dart';
 import 'first_run/first_run_gate.dart';
@@ -22,19 +24,28 @@ class NavinJournalApp extends StatefulWidget {
 class _NavinJournalAppState extends State<NavinJournalApp> {
   late final ConsumerVault _vault = ConsumerVault.android();
   late final FirstRunController _controller = FirstRunController(_vault);
+  final _preferences = PreferencesController(AndroidPreferencesPort());
+  @override
+  void initState() { super.initState(); unawaited(_preferences.reload()); }
   @override
   void dispose() {
     _controller.dispose();
+    _preferences.dispose();
     // Process teardown is handled by Android. Explicit close is integrated
     // with the editor lifecycle in UX-04; do not close during a pending write.
     super.dispose();
   }
   @override
-  Widget build(BuildContext context) => MaterialApp(
+  Widget build(BuildContext context) => ListenableBuilder(listenable: _preferences, builder: (context, _) => MaterialApp(
     title: 'Navin Journal', debugShowCheckedModeBanner: false,
-    theme: JournalTheme.light(), darkTheme: JournalTheme.dark(),
-    themeMode: ThemeMode.system,
+    theme: JournalTheme.light(readingSize: _preferences.value.textSize),
+    darkTheme: JournalTheme.dark(readingSize: _preferences.value.textSize),
+    themeMode: _preferences.value.appearance,
+    builder: (context, child) {
+      final media = MediaQuery.of(context);
+      return MediaQuery(data: media.copyWith(disableAnimations: media.disableAnimations || _preferences.value.reduceMotion), child: child!);
+    },
     home: FirstRunGate(controller: _controller, allowPersonalization: false,
-      home: (context) => ConsumerHome(worker: _vault.worker)),
-  );
+      home: (context) => ConsumerHome(worker: _vault.worker, preferences: _preferences)),
+  ));
 }
