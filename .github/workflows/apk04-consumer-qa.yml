@@ -23,17 +23,28 @@ jobs:
       build: ${{ steps.request.outputs.build }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - id: request
         name: Validate explicit QA request
         shell: bash
         run: |
           python3 - <<'PY'
-          import json, os
+          import json, os, re, subprocess
           from pathlib import Path
-          request = json.loads(Path('consumer_app/ci/apk04-qa-request.json').read_text())
-          assert set(request) == {'request_id', 'mode'}
-          assert isinstance(request['request_id'], str) and request['request_id'].strip()
+          marker = 'consumer_app/ci/apk04-qa-request.json'
+          request = json.loads(Path(marker).read_text())
+          assert set(request) == {'request_id', 'mode', 'source_commit', 'scope'}
+          assert isinstance(request['request_id'], str) and re.fullmatch(r'[a-zA-Z0-9_-]{1,80}', request['request_id'])
           assert request['mode'] in {'checks', 'debug_apk'}
+          assert request['scope'] == 'local-qa-cloud-disabled'
+          assert isinstance(request['source_commit'], str) and re.fullmatch(r'[0-9a-f]{40}', request['source_commit'])
+          parents = subprocess.check_output(['git', 'rev-list', '--parents', '-n', '1', 'HEAD'], text=True).split()
+          assert parents == [os.environ['GITHUB_SHA'], request['source_commit']], 'Request must be a single-parent authorization commit'
+          changed = subprocess.check_output(['git', 'diff-tree', '--no-commit-id', '--name-only', '-r', 'HEAD'], text=True).splitlines()
+          assert changed == [marker], 'QA approval commit may change only the request marker'
+          print('Authorized exact source parent:', request['source_commit'])
+          print('QA scope: local journal and Google identity; cloud disabled')
           with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
               f.write('build=' + str(request['mode'] == 'debug_apk').lower() + '\n')
           PY
@@ -151,6 +162,7 @@ jobs:
           cp "$RUNNER_TEMP/nj-apk-cert.txt" build/app/outputs/flutter-apk/SIGNING_CERTIFICATE.txt
           sha256sum "$APK" > build/app/outputs/flutter-apk/SHA256SUMS
           printf '%s\n' "$GITHUB_SHA" > build/app/outputs/flutter-apk/SOURCE_COMMIT
+          python3 -c 'import json; from pathlib import Path; r=json.loads(Path("../consumer_app/ci/apk04-qa-request.json").read_text()); Path("build/app/outputs/flutter-apk/QA_SCOPE.json").write_text(json.dumps(r,indent=2)+"\n")'
       - uses: actions/upload-artifact@v4
         with:
           name: navin-apk04-consumer-QA-NON-SENSITIVE-ONLY
@@ -159,6 +171,7 @@ jobs:
             _apk03_consumer/build/app/outputs/flutter-apk/SHA256SUMS
             _apk03_consumer/build/app/outputs/flutter-apk/SOURCE_COMMIT
             _apk03_consumer/build/app/outputs/flutter-apk/SIGNING_CERTIFICATE.txt
+            _apk03_consumer/build/app/outputs/flutter-apk/QA_SCOPE.json
           retention-days: 14
           if-no-files-found: error
 

@@ -1,7 +1,7 @@
 name: navin_journal_consumer
-description: Navin Journal APK 03 consumer source, not a released application.
+description: Navin Journal APK 04 Living Journal QA candidate, not a released application.
 publish_to: none
-version: 0.3.0+1
+version: 0.4.0+2
 environment:
   sdk: '>=3.10.0 <4.0.0'
 dependencies:
