@@ -466,6 +466,26 @@ class NativeRestorePublisher {
     _sync(parent,directory:true);
   }
 
+  /// QA backup spool durability. No publication, rename or deletion.
+  /// Exclusive trusted parent lease required. Only exact paired files.
+  Future<void> syncBackupSpool(Directory spool)async{
+    final dir=spool.absolute;
+    if(await FileSystemEntity.type(dir.path,followLinks:false)!=FileSystemEntityType.directory||
+      await FileSystemEntity.type(dir.parent.path,followLinks:false)!=FileSystemEntityType.directory){
+      throw const NativeRestorePublicationUnavailable();
+    }
+    final files=await dir.list(followLinks:false).toList();
+    if(files.length!=2)throw const NativeRestorePublicationUnavailable();
+    for(final name in ['journal.njr','cloud-ledger.enc']){
+      final path=dir.path+'/'+name;
+      if(await FileSystemEntity.type(path,followLinks:false)!=FileSystemEntityType.file){
+        throw const NativeRestorePublicationUnavailable();
+      }
+      _sync(path);
+    }
+    _sync(dir.path,directory:true);_sync(dir.parent.path,directory:true);
+  }
+
   void _sync(String path, {bool directory = false}) {
     final nativePath = path.toNativeUtf8();
     int fd = -1;

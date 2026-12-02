@@ -127,13 +127,17 @@ class CloudBackupPublisher {
   /// No automatic retry or deletion, even if quota reservation fails.
   /// A later attempt reconciles the exact descriptor before sending bytes.
   Future<BackupPublishResult> publish({required Directory spool,
-    required CloudNamespace scope,required String pointId,required Uint8List recoverySecret})async{
+    required CloudNamespace scope,required String pointId,required Uint8List recoverySecret,
+    BackupPoint? expectedPoint})async{
     if(_busy)throw const BackupPublicationRejected();
     _busy=true;
     final secret=Uint8List.fromList(recoverySecret);
     try{
       await _fence();
       final point=await describe(spool:spool,scope:scope,pointId:pointId,recoverySecret:secret);
+      if(expectedPoint!=null&&(expectedPoint.id!=point.id||expectedPoint.digest!=point.digest||
+        expectedPoint.scope.vaultId!=scope.vaultId||expectedPoint.scope.epoch!=scope.epoch||
+        expectedPoint.bytes!=point.bytes))throw const BackupPublicationRejected();
       final before=await _lookup(point);
       if(before.state==BackupRemoteState.verified)return BackupPublishResult.verified;
       if(before.state==BackupRemoteState.absent){

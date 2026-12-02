@@ -1,4 +1,8 @@
 import 'dart:io';
+import 'package:navin_journal_core/cloud_backup_execution.dart';
+import 'package:navin_journal_core/cloud_backup_schedule.dart';
+import 'package:navin_journal_core/cloud_host_gate.dart';
+import 'package:navin_journal_core/account_binding_store.dart';
 import 'package:navin_journal_core/cloud_backup_publisher.dart';
 import 'package:navin_journal_core/cloud_backup_gateway_client.dart';
 import 'package:navin_journal_core/cloud_gateway_client.dart';
@@ -485,6 +489,45 @@ void main(){
     client.close();
     expect(await publish(),BackupPublishResult.uncertain);
     expect(exchange.uploads,count);
+  });
+
+  test('foreground backup execution records attempt before transfer and reconciles after reopen',()async{
+    await save();
+    final scheduleDir=await Directory(root.path+'/schedule').create();
+    final spoolRoot=await Directory(root.path+'/spools').create();
+    final dek=Uint8List.fromList(List.filled(32,8));
+    Future<BackupScheduleStore> openSchedule()=>BackupScheduleStore.open(root:scheduleDir,scope:ns,deviceDek:dek);
+    var schedule=await openSchedule();
+    final binding=VaultAccountBinding(project:'navin-journal',uid:'fixture',subject:'fixture-google');
+    final host=CloudHostGate()..update(CloudHostEvidence(qaEnabled:true,foreground:true,unlocked:true,
+      binding:binding,confirmedAccount:binding,consentedScope:ns,vaultScope:ns,
+      recoveryConfirmed:true,maintenance:false,uncertain:false));
+    final exchange=BackupExchangeFixture()..corrupt=true;
+    final client=CloudBackupGatewayClient(scope:ns,leaseId:'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee',
+      exchange:exchange,binary:exchange,qaEnabled:true);
+    var now=DateTime.utc(2026,12,2,10);
+    var wifi=false;
+    CloudBackupExecution execution()=>CloudBackupExecution(schedule:schedule,host:host,port:client,
+      network:()async=>BackupNetwork(online:true,wifi:wifi),spoolRoot:spoolRoot,
+      path:path,key:key,media:media,clock:()=>now);
+    try{
+      expect(await execution().step(recoverySecret:secret),BackupExecutionResult.disabled);
+      expect(await execution().step(recoverySecret:secret,manual:true),BackupExecutionResult.deferred);
+      wifi=true;
+      expect(await execution().step(recoverySecret:secret,manual:true),BackupExecutionResult.needsReconciliation);
+      final pending=schedule.state.pendingPoint;
+      expect(pending,isNotNull);expect(schedule.state.lastVerifiedAt,isNull);
+      schedule.close();schedule=await openSchedule();
+      expect(schedule.state.pendingPoint,pending);
+      exchange.corrupt=false;exchange.loseAck=true;
+      now=now.add(const Duration(minutes:1));
+      expect(await execution().step(recoverySecret:secret),BackupExecutionResult.verified);
+      expect(schedule.state.lastPoint,pending);expect(schedule.state.lastVerifiedAt,now);
+      expect(schedule.state.pending,false);
+      expect((await spoolRoot.list().toList()),hasLength(1));
+      expect(await execution().step(recoverySecret:secret,manual:true),BackupExecutionResult.uncertain);
+      expect(exchange.finalizations,1);
+    }finally{schedule.close();host.close();client.close();dek.fillRange(0,dek.length,0);}
   });
 
 }
