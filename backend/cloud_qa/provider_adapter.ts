@@ -4,6 +4,7 @@
 import {GatewayRejected,readBounded,reservedPath,MAX_PART,MAX_JSON,
   type GatewayBackend,type IdentityVerifier,type VerifiedClaims,type Scope,type Reservation,
   type parseOperation} from "./gateway_core.ts";
+import {type BackupBackend,type BackupDescriptor} from './backup_gateway.ts';
 type Operation=Awaited<ReturnType<typeof parseOperation>>;
 type AdminAuth={verifyIdToken(token:string,checkRevoked:boolean):Promise<unknown>};
 function check(v:unknown):asserts v{if(!v)throw new GatewayRejected();}
@@ -20,8 +21,9 @@ export class FirebaseAdminVerifier implements IdentityVerifier{
 }
 const bucket="nj-cloud-qa";
 const pathPattern=/^v1\/[a-f0-9]{32}\/[1-9][0-9]{0,9}\/[a-f0-9]{32}\/(?:manifest|part-00[0-9]|part-01[0-2])$/;
+const backupPath=/^backup\/v1\/[a-f0-9]{32}\/[1-9][0-9]{0,9}\/[a-f0-9]{32}\/part-0(?:0[0-9]|1[0-9]|2[0-5])$/;
 type RequestFn=(input:string,init:RequestInit)=>Promise<Response>;
-export class SupabaseGatewayBackend implements GatewayBackend{
+export class SupabaseGatewayBackend implements GatewayBackend,BackupBackend{
   private readonly origin:string;
   constructor(projectRef:string,private readonly serviceRoleJwt:string,private readonly request:RequestFn=fetch){
     // Legacy service_role JWT supported for isolated QA; new secret-key
@@ -54,13 +56,13 @@ export class SupabaseGatewayBackend implements GatewayBackend{
     ...this.scope(uid,r),p_object:r.object,p_manifest_length:r.manifestLength,p_manifest_digest:r.manifestDigest,p_parts:r.parts});}
   async getReservation(uid:string,s:Scope,object:string){return this.rpc("nj_cloud_get_reservation",{...this.scope(uid,s),p_object:object});}
   async createOnly(path:string,bytes:Uint8Array){
-    check(pathPattern.test(path)&&bytes.length>=29&&bytes.length<=MAX_PART);
+    check((pathPattern.test(path)&&bytes.length>=29||backupPath.test(path)&&bytes.length>=1)&&bytes.length<=MAX_PART);
     const response=await this.call("/storage/v1/object/"+bucket+"/"+path,"POST",bytes,
       {"Content-Type":"application/octet-stream","x-upsert":"false"});
     await response.body?.cancel();
   }
   async readExact(path:string,length:number){
-    check(pathPattern.test(path)&&Number.isSafeInteger(length)&&length>=29&&length<=MAX_PART);
+    check((pathPattern.test(path)&&length>=29||backupPath.test(path)&&length>=1)&&Number.isSafeInteger(length)&&length<=MAX_PART);
     const response=await this.call("/storage/v1/object/authenticated/"+bucket+"/"+path,"GET");
     return readBounded(response.body,MAX_PART,length);
   }
@@ -88,4 +90,16 @@ export class SupabaseGatewayBackend implements GatewayBackend{
     const h=op.header;
     return this.rpc("nj_cloud_lookup",{...this.scope(uid,h),p_operation:h.operation,p_target:h.target,p_digest:op.digest});
   }
+  private backupArgs(uid:string,p:BackupDescriptor){return {...this.scope(uid,p.descriptor),
+    p_point:p.descriptor.point,p_digest:p.digest};}
+  async backupReserve(uid:string,p:BackupDescriptor){return this.rpc("nj_backup_reserve",{...this.backupArgs(uid,p),p_descriptor:p.descriptor});}
+  async backupLookup(uid:string,p:BackupDescriptor){return this.rpc("nj_backup_lookup",{...this.backupArgs(uid,p),p_bytes:p.bytes});}
+  async backupGet(uid:string,s:Scope,point:string,digest:string){return this.rpc("nj_backup_get",{...this.scope(uid,s),p_point:point,p_digest:digest});}
+  async backupReadback(uid:string,p:BackupDescriptor,ordinal:number){
+    const part=p.descriptor.parts[ordinal];
+    await this.rpc("nj_backup_readback",{...this.backupArgs(uid,p),p_ordinal:ordinal,p_length:part.length,p_part_digest:part.sha256},true);
+  }
+  async backupFinalize(uid:string,p:BackupDescriptor){return this.rpc("nj_backup_finalize",this.backupArgs(uid,p));}
+  async backupHistory(uid:string,s:Scope){return this.rpc("nj_backup_history",this.scope(uid,s));}
+
 }

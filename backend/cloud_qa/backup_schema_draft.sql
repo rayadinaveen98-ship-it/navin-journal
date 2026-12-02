@@ -166,4 +166,19 @@ begin
 end $$;
 revoke all on function public.nj_backup_history(text,text,integer) from public,anon,authenticated;
 grant execute on function public.nj_backup_history(text,text,integer) to service_role;
+-- Service-only exact descriptor lookup; reserved readbacks permitted.
+create function public.nj_backup_get(p_uid text,p_vault text,p_epoch integer,p_point text,p_digest text)
+returns jsonb language plpgsql security invoker set search_path='' as $
+declare v public.nj_cloud_vault%rowtype; b nj_cloud_private.backup_point%rowtype;
+begin
+  select * into v from public.nj_cloud_vault where vault_id=p_vault for update;
+  if not found or v.owner_uid is distinct from p_uid or not v.active or v.epoch is distinct from p_epoch
+    or not exists(select 1 from nj_cloud_private.enrollment where uid=p_uid and enabled) then
+    raise exception 'cloud unavailable' using errcode='42501'; end if;
+  select * into b from nj_cloud_private.backup_point where vault_id=p_vault and epoch=p_epoch and point_id=p_point;
+  if not found or b.digest is distinct from p_digest then raise exception 'reservation mismatch'; end if;
+  return jsonb_build_object('descriptor',b.descriptor,'status',case when b.sequence is null then 'reserved' else 'verified' end);
+end $;
+revoke all on function public.nj_backup_get(text,text,integer,text,text) from public,anon,authenticated;
+grant execute on function public.nj_backup_get(text,text,integer,text,text) to service_role;
 commit;

@@ -138,20 +138,22 @@ export interface GatewayBackend {
   getDownload(uid:string,scope:Scope,object:string):Promise<unknown>;
   feed(uid:string,scope:Scope,after:number):Promise<unknown>;
 }
-export class CloudGatewayCore {
-  constructor(private readonly identity:IdentityVerifier,private readonly db:GatewayBackend){}
-  private async uid(bearer:string,scope:Scope,action:string){
+export async function authorizeGateway(identity:IdentityVerifier,db:Pick<GatewayBackend,'authorize'|'consumeRate'>,bearer:string,scope:Scope,action:string){
     check(typeof bearer==="string"&&bearer.length<=8192&&/^Bearer [A-Za-z0-9_.-]+$/.test(bearer));
-    const claims=await this.identity.verifyIdToken(bearer.slice(7),true);
+    const claims=await identity.verifyIdToken(bearer.slice(7),true);
     const now=Math.floor(Date.now()/1000);
     check(claims.iss==="https://securetoken.google.com/navin-journal"&&claims.aud==="navin-journal"&&
       claims.role==="authenticated"&&claims.email_verified===true&&claims.firebase?.sign_in_provider==="google.com"&&
       typeof claims.uid==="string"&&claims.uid.length>=1&&claims.uid.length<=128&&
       Number.isSafeInteger(claims.exp)&&claims.exp>now&&Number.isSafeInteger(claims.auth_time)&&claims.auth_time<=now);
-    check(await this.db.authorize(claims.uid,scope));
-    check(await this.db.consumeRate(claims.uid,action));
+    check(await db.authorize(claims.uid,scope));
+    check(await db.consumeRate(claims.uid,action));
     return claims.uid;
   }
+
+export class CloudGatewayCore {
+  constructor(private readonly identity:IdentityVerifier,private readonly db:GatewayBackend){}
+  private uid(bearer:string,scope:Scope,action:string){return authorizeGateway(this.identity,this.db,bearer,scope,action);}
   async reserve(bearer:string,input:unknown){
     const r=parseReservation(input),uid=await this.uid(bearer,r,"reserve");
     return this.db.reserve(uid,r);
