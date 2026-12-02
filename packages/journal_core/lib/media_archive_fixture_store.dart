@@ -66,6 +66,80 @@ class MediaArchiveFixtureStore {
     return Uint8List.fromList(List.generate(32,(i)=>int.parse(hex.substring(i*2,i*2+2),radix:16)));
   }
 
+  /// Compare all authenticated plaintext bytes and metadata independently
+  /// against a quarantined destination. Caller owns exclusive lease.
+  static Future<Map<String,Object>> compareV5({required Directory candidate,
+    required TestVaultKey key,required String vaultId,required RecoveryKey recoveryKey,
+    required MediaRead read})async{
+    final material=_material(key);
+    MediaVaultKeys? keys;
+    VerifiedMediaReader? reader;
+    try{
+      final derived=await MediaVaultKeys.derive(material,vaultId);keys=derived;
+      final media=EncryptedMediaStore(root:Directory(candidate.path+'/media'),keys:derived);
+      final inspection=await MediaCatalogMigration.inspectFixture(
+        path:candidate.path+'/journal.sqlite3',key:key,media:media,
+        verifyFiles:false,includeRetired:true);
+      final byId={for(final m in inspection.manifests)m['attachmentId'] as String:m};
+      final verified=await StreamingMediaArchive().verify(recoveryKey:recoveryKey,
+        read:read,sink:(r,offset,bytes)async{
+          if(offset==0){
+            if(reader!=null)throw const ArchiveRejected();
+            final row=byId[r.identity.attachmentId];
+            if(row==null||row['retired']==true)throw const ArchiveRejected();
+            reader=await media.openVerifiedReader(_liveMap(row));
+          }
+          final current=reader;
+          if(current==null||current.manifest.identity.attachmentId!=r.identity.attachmentId){
+            throw const ArchiveRejected();
+          }
+          final copy=await current.readAt(offset,bytes.length);
+          try{
+            if(copy.length!=bytes.length)throw const ArchiveRejected();
+            var diff=0;
+            for(var i=0;i<copy.length;i++){diff|=copy[i]^bytes[i];}
+            if(diff!=0)throw const ArchiveRejected();
+          }finally{copy.fillRange(0,copy.length,0);}
+          if(offset+bytes.length==r.identity.plaintextLength){await current.close();reader=null;}
+        });
+      if(reader!=null||!MetadataArchiveRestorer.equivalent(
+        verified.textMetadata,inspection.textMetadata)||
+        !MetadataArchiveRestorer._same(verified.records.map((r)=>r.toMap()).toList(),
+          inspection.manifests.map((m)=>_row(m).toMap()).toList())){
+        throw const ArchiveRejected();
+      }
+      final files=verified.records.where((r)=>!r.retired)
+        .map((r)=>r.identity.attachmentId+'.njm').toSet();
+      final actual=(await media.inventory()).toSet();
+      if(files.length!=actual.length||!files.containsAll(actual))throw const ArchiveRejected();
+      final s=verified.textMetadata;
+      return {'journals':(s['journals'] as List).length,'entries':(s['entries'] as List).length,
+        'revisions':(s['revisions'] as List).length,'attachments':files.length,
+        'writable':(s['journals'] as List).any((j)=>j['archived']==false&&j['deletedAtMs']==null),
+        'unknownProvenance':s['legacyConflictProvenance']=='legacyV2Unknown'};
+    }finally{
+      try{await reader?.close();}finally{keys?.destroy();material.fillRange(0,material.length,0);}
+    }
+  }
+
+  /// Require successful checkpoint and closed DB; never manually unlink WAL.
+  static Future<void> checkpointCandidate(Directory candidate,TestVaultKey key)async{
+    final path=candidate.path+'/journal.sqlite3';
+    final db=MetadataMigration._open(path,key,readOnly:false);
+    try{
+      MediaCatalogMigration._verifySchema(db);
+      final rows=db.select('PRAGMA wal_checkpoint(TRUNCATE)');
+      if(rows.length!=1||rows.single.columnAt(0)!=0)throw const ArchiveRejected();
+      final mode=db.select('PRAGMA journal_mode=DELETE');
+      if(mode.length!=1||mode.single.columnAt(0)!='delete')throw const ArchiveRejected();
+    }finally{db.close();}
+    for(final suffix in ['-wal','-shm','-journal']){
+      if(await FileSystemEntity.type(path+suffix,followLinks:false)!=FileSystemEntityType.notFound){
+        throw const ArchiveRejected();
+      }
+    }
+  }
+
   /// Requires exclusive source lease for the ENTIRE export. Includes
   /// retired identities (not retired bytes), even for purged entries.
   /// Caller independently verifies the written archive before reporting it.

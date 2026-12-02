@@ -65,3 +65,5 @@ R05-E1 (2026-12-02): isolated V5 encrypted streaming archive codec staged; authe
 R05-E2 (2026-12-02): real catalog V5 export, bounded writes, destination-key encrypted candidate restore, retired identity preservation, independent reopen and explicit legacy restore/migrate path staged; three regression cases authored, not run. Next E3 worker/SAF readback, candidate durability/reservations and host integration. Active app still 2 MiB; no CI.
 
 R05-E3a (2026-12-02): verified encrypted private spool export, fixture worker export RPC, additive Android SAF bounded file copy and provider digest readback, Dart transport and four mock cases staged. No compilation/tests. E3b candidate/restore activation remains; existing 2 MiB application and V4 backup unchanged.
+
+R05-E3b-1 (2026-12-02): independent exact-byte V5 restore comparison and reserved non-active candidate publication staged, one fault-injection test authored, not run. Off-isolate orchestration and host envelope/activation still pending. Existing 2 MiB app unchanged.

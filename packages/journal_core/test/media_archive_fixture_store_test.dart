@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'dart:math' as math;
 import 'package:test/test.dart';
 import 'package:navin_journal_core/journal_vault.dart';
+import 'package:navin_journal_core/native_restore_publisher.dart';
 import 'package:navin_journal_core/chunked_media_codec.dart';
 import 'package:navin_journal_core/encrypted_media_store.dart';
 import 'package:navin_journal_recovery_archive_spike/recovery_archive.dart';
@@ -110,6 +111,34 @@ void main(){
     }),throwsA(isA<Exception>()));
     expect((await root.list().toList()).where((e)=>e.path.contains(MediaArchiveFixtureStore.candidatePrefix)),isEmpty);
     expect((await MediaCatalogMigration.inspectFixture(path:path,key:key,media:media)).manifests,hasLength(1));
+  });
+  test('reserved candidate publication rejects active path and preserves uncertain target',()async{
+    await prepare();
+    final archive=await export(),candidate=await restore(archive);
+    Future<Map<String,Object>> compare(Directory dir)async{
+      final input=await archive.open();
+      try{return await MediaArchiveFixtureStore.compareV5(candidate:dir,key:destinationKey,
+        vaultId:destinationId,recoveryKey:recovery,read:input.read);}
+      finally{await input.close();}
+    }
+    expect((await compare(candidate.directory))['attachments'],1);
+    await MediaArchiveFixtureStore.checkpointCandidate(candidate.directory,destinationKey);
+    const op='dddddddddddddddddddddddddddddddd';
+    final target=Directory(root.path+'/.navin-v5-verified-'+op);
+    final reservation=File(target.path+'.reservation');
+    await reservation.writeAsString(op,flush:true);
+    final publisher=NativeRestorePublisher();
+    await expectLater(publisher.publishMediaCandidate(staging:candidate.directory,
+      destination:Directory(root.path+'/consumer-vault-v1'),reservation:reservation),
+      throwsA(isA<NativeRestorePublicationUnavailable>()));
+    await expectLater(publisher.publishMediaCandidate(staging:candidate.directory,
+      destination:target,reservation:reservation,injectFailure:(p){
+        if(p=='after_v5_candidate_noreplace')throw StateError('fixture');
+      }),throwsStateError);
+    expect(await target.exists(),isTrue);
+    expect(await reservation.exists(),isTrue);
+    expect((await compare(target))['attachments'],1);
+    expect(await Directory(root.path+'/consumer-vault-v1').exists(),isFalse);
   });
   test('authenticated legacy V4 restore migrates media and preserves original data',()async{
     final archive=await MetadataFixtureStore(path:path,key:key).exportV4(recovery);

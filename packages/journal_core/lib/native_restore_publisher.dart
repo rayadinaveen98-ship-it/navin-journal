@@ -268,6 +268,60 @@ class NativeRestorePublisher {
     }
   }
 
+  /// Publish only a reserved NON-ACTIVE fixture candidate. Caller has
+  /// independently verified its contents and owns the exclusive lease.
+  static const mediaCandidateMarker='.navin-v5-verified-candidate';
+  static const mediaCandidateContents='NJR-V5-VERIFIED-FIXTURE-ONLY\n';
+  Future<void> publishMediaCandidate({required Directory staging,
+    required Directory destination,required File reservation,
+    void Function(String checkpoint)? injectFailure}) async {
+    final source=staging.absolute.path,target=destination.absolute.path;
+    final parent=destination.parent.absolute.path;
+    final name=target.split(Platform.pathSeparator).last;
+    final match=RegExp(r'^\.navin-v5-verified-([0-9a-f]{32})$').firstMatch(name);
+    if(match==null||staging.parent.absolute.path!=parent||
+      !source.split(Platform.pathSeparator).last.startsWith('.navin-v5-candidate-')||
+      reservation.absolute.path!=parent+Platform.pathSeparator+name+'.reservation'||
+      await FileSystemEntity.type(parent,followLinks:false)!=FileSystemEntityType.directory||
+      await FileSystemEntity.type(source,followLinks:false)!=FileSystemEntityType.directory||
+      await FileSystemEntity.type(target,followLinks:false)!=FileSystemEntityType.notFound||
+      await FileSystemEntity.type(reservation.path,followLinks:false)!=FileSystemEntityType.file||
+      await reservation.length()!=32||await reservation.readAsString()!=match.group(1)){
+      throw const NativeRestorePublicationUnavailable();
+    }
+    final media=Directory(source+Platform.pathSeparator+'media');
+    final db=File(source+Platform.pathSeparator+'journal.sqlite3');
+    if(await FileSystemEntity.type(media.path,followLinks:false)!=FileSystemEntityType.directory||
+      await FileSystemEntity.type(db.path,followLinks:false)!=FileSystemEntityType.file){
+      throw const NativeRestorePublicationUnavailable();
+    }
+    final top=await staging.list(followLinks:false).toList();
+    if(top.length!=2||top.any((e)=>e.path!=media.path&&e.path!=db.path)){
+      throw const NativeRestorePublicationUnavailable();
+    }
+    await for(final file in media.list(followLinks:false)){
+      if(!RegExp(r'^[0-9a-f]{32}\.njm$').hasMatch(file.path.split(Platform.pathSeparator).last)||
+        await FileSystemEntity.type(file.path,followLinks:false)!=FileSystemEntityType.file){
+        throw const NativeRestorePublicationUnavailable();
+      }
+      _sync(file.path);
+    }
+    _sync(media.path,directory:true);_sync(db.path);_sync(reservation.path);
+    final marker=File(source+Platform.pathSeparator+mediaCandidateMarker);
+    await marker.create(exclusive:true);
+    await marker.writeAsString(mediaCandidateContents,flush:true);
+    _sync(marker.path);_sync(source,directory:true);_sync(parent,directory:true);
+    injectFailure?.call('before_v5_candidate_noreplace');
+    final from=source.toNativeUtf8(),to=target.toNativeUtf8();
+    try{
+      if(_rename(_atFdcwd,from,_atFdcwd,to,_renameNoreplace)!=0){
+        throw const NativeRestorePublicationUnavailable();
+      }
+    }finally{calloc.free(from);calloc.free(to);}
+    injectFailure?.call('after_v5_candidate_noreplace');
+    _sync(parent,directory:true);
+  }
+
   /// R05 isolated media publication. Caller owns an exclusive vault lease
   /// and an independently authenticated stage inside a private directory.
   /// Never replaces an existing file or cleans up an uncertain publication.
