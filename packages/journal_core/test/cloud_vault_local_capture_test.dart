@@ -36,6 +36,19 @@ class DispatchPort implements CloudDispatchPort{
       revision:revision,confirmed:committed,sequence:committed?sequence:null);
   }
 }
+class ConflictPort implements CloudDispatchPort{
+  ConflictPort(this.winner);
+  final SealedCloudOperation winner;
+  bool valid=true;
+  @override Future<List<CloudObjectRef>> ensureObjects(SealedCloudOperation op)async=>throw StateError('unexpected');
+  @override Future<void> commit(SealedCloudOperation op)async=>throw StateError('unexpected');
+  @override Future<CloudLookup> lookup(SealedCloudOperation op)async{
+    final won=op.digest==winner.digest;
+    return CloudLookup(operationId:op.header.operationId,digest:op.digest,
+      vaultId:ns.vaultId,epoch:ns.epoch,targetId:op.header.targetId,
+      revision:valid?1:0,confirmed:won,sequence:won?1:null);
+  }
+}
 void main(){
   late Directory root;
   late String path,entry;
@@ -250,6 +263,49 @@ void main(){
     final retry=CloudInboundCoordinator(namespace:ns,feed:Feed(remote),store:reopened,recoverySecret:secret);
     try{expect(await retry.step(),CloudInboundResult.conflictBlocked);}finally{retry.close();}
     expect((await reopened.readBlocked(secret))!.digest,remote.digest);
+  });
+
+  test('explicit conflict resolution preserves history and exact retired bytes',()async{
+    final helper=CloudVaultInboundFixture(path:path,key:key,media:media,namespace:ns);
+    final base=await helper.baseDigest(target);
+    final first=await save();
+    final second=await save(operationId:id2,version:2,body:'Second offline');
+    final remote=await CloudOperationCodec().seal(CloudOperationHeader(namespace:ns,
+      operationId:'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee',targetId:target,expectedRevision:0,objects:[]),secret,
+      Uint8List.fromList(utf8.encode(jsonEncode({'format':'NJR-RICH-EDIT-1','baseDigest':base,
+        'title':'Remote','body':'Remote body','eventAtMs':null,'mood':null,'tags':[],
+        'favorite':false,'spans':[]}))));
+    final receiver=CloudInboundCoordinator(namespace:ns,feed:Feed(remote),store:helper,recoverySecret:secret);
+    try{expect(await receiver.step(),CloudInboundResult.conflictBlocked);}finally{receiver.close();}
+    final port=ConflictPort(remote);
+    final resolver=CloudVaultConflictFixture(capture:open(),port:port);
+    await expectLater(resolver.preserveLocalHistoryAndAcceptRemote(expectedDigest:remote.digest,
+      expectedLocalVersion:2,recoverySecret:secret),throwsA(isA<CloudInboundRejected>()));
+    port.valid=false;
+    await expectLater(resolver.preserveLocalHistoryAndAcceptRemote(expectedDigest:remote.digest,
+      expectedLocalVersion:3,recoverySecret:secret),throwsA(isA<CloudInboundRejected>()));
+    port.valid=true;
+    final fault=CloudVaultConflictFixture(capture:open(),port:port,
+      injectFailure:(p){if(p=='after_conflict_preservation')throw StateError('fixture');});
+    await expectLater(fault.preserveLocalHistoryAndAcceptRemote(expectedDigest:remote.digest,
+      expectedLocalVersion:3,recoverySecret:secret),throwsStateError);
+    expect((await helper.readBlocked(secret))!.digest,remote.digest);
+    expect((await inspect())['metadata']['entries'][0]['body'],'Second offline');
+    expect(await resolver.readRetired(remote.digest,secret),isEmpty);
+    await resolver.preserveLocalHistoryAndAcceptRemote(expectedDigest:remote.digest,
+      expectedLocalVersion:3,recoverySecret:secret);
+    final state=await inspect();
+    expect(state['metadata']['entries'][0]['body'],'Remote body');
+    expect((state['metadata']['revisions'] as List).map((r)=>r['body']),
+      containsAll(['Old body','తెలుగు new','Second offline']));
+    expect(state['checkpoint']['cursor'],1);
+    expect(await open().readCapture(id,secret),isNull);
+    expect(await open().readCapture(id2,secret),isNull);
+    final preserved=await resolver.readRetired(remote.digest,secret);
+    expect(preserved.map((p)=>p.digest),[first.digest,second.digest]);
+    expect(preserved.first.bytes,first.bytes);
+    await expectLater(save(operationId:id,version:4,body:'Cannot reuse ID'),throwsA(isA<CloudInboundRejected>()));
+    expect(await helper.readBlocked(secret),isNull);
   });
 
 }

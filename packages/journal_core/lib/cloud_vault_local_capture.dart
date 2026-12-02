@@ -80,7 +80,8 @@ class CloudVaultLocalCaptureFixture {
         _helper._verify(db);
         if(db.select('SELECT singleton FROM cloud_inbox_blocked').isNotEmpty||
           db.select('SELECT operation_id FROM cloud_local_capture WHERE operation_id=?',[operationId]).isNotEmpty||
-          db.select('SELECT operation_id FROM cloud_inbox_receipt WHERE operation_id=?',[operationId]).isNotEmpty){
+          db.select('SELECT operation_id FROM cloud_inbox_receipt WHERE operation_id=?',[operationId]).isNotEmpty||
+          db.select('SELECT operation_id FROM cloud_retired_capture WHERE operation_id=?',[operationId]).isNotEmpty){
           throw const CloudInboundRejected();
         }
         final mapping=db.select('SELECT * FROM cloud_entry_map WHERE target_id=?',[target]).single;

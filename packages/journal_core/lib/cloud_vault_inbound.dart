@@ -146,7 +146,8 @@ class CloudVaultInboundFixture implements CloudInboundStore {
       late CloudApplyKind kind;
       try{
         _verify(db);final current=_checkpoint(db);
-        if(!_same(expected,current)||db.select('SELECT sequence FROM cloud_inbox_receipt WHERE operation_id=?',[h.operationId]).isNotEmpty){
+        if(!_same(expected,current)||db.select('SELECT sequence FROM cloud_inbox_receipt WHERE operation_id=?',[h.operationId]).isNotEmpty||
+          db.select('SELECT operation_id FROM cloud_retired_capture WHERE operation_id=?',[h.operationId]).isNotEmpty){
           throw const CloudInboundRejected();
         }
         final captures=db.select('SELECT * FROM cloud_local_capture WHERE target_id=? OR operation_id=?',

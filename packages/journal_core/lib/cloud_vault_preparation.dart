@@ -13,8 +13,9 @@ class CloudVaultPreparation {
     'CREATE TABLE cloud_inbox_receipt (sequence INTEGER PRIMARY KEY CHECK(sequence BETWEEN 1 AND 4096), head INTEGER NOT NULL CHECK(head BETWEEN sequence AND 4096), operation_id TEXT NOT NULL UNIQUE, digest TEXT NOT NULL, target_id TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision>=1), wire TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN (\'applied\',\'ownEcho\'))) STRICT',
     'CREATE TABLE cloud_inbox_blocked (singleton INTEGER PRIMARY KEY CHECK(singleton=1), sequence INTEGER NOT NULL, head INTEGER NOT NULL, operation_id TEXT NOT NULL, digest TEXT NOT NULL, wire TEXT NOT NULL) STRICT',
     'CREATE TABLE cloud_local_capture (operation_id TEXT PRIMARY KEY NOT NULL, target_id TEXT NOT NULL REFERENCES cloud_entry_map(target_id) ON DELETE RESTRICT, local_version INTEGER NOT NULL CHECK(local_version>=2), base_revision INTEGER NOT NULL CHECK(base_revision BETWEEN 0 AND 2147483646), digest TEXT NOT NULL, wire TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts BETWEEN 0 AND 5), dispatch_state TEXT NOT NULL DEFAULT \'pending\' CHECK(dispatch_state IN (\'pending\',\'uncertain\',\'confirmed\',\'conflict\',\'paused\')), remote_sequence INTEGER CHECK(remote_sequence BETWEEN 1 AND 4096), UNIQUE(target_id,local_version), UNIQUE(target_id,base_revision)) STRICT',
+    'CREATE TABLE cloud_retired_capture (operation_id TEXT PRIMARY KEY NOT NULL, target_id TEXT NOT NULL REFERENCES cloud_entry_map(target_id) ON DELETE RESTRICT, local_version INTEGER NOT NULL, base_revision INTEGER NOT NULL, digest TEXT NOT NULL, wire TEXT NOT NULL, conflict_digest TEXT NOT NULL, conflict_sequence INTEGER NOT NULL REFERENCES cloud_inbox_receipt(sequence) ON DELETE RESTRICT) STRICT',
   ];
-  static const _names=['cloud_identity','cloud_checkpoint','cloud_entry_map','cloud_inbox_receipt','cloud_inbox_blocked','cloud_local_capture'];
+  static const _names=['cloud_identity','cloud_checkpoint','cloud_entry_map','cloud_inbox_receipt','cloud_inbox_blocked','cloud_local_capture','cloud_retired_capture'];
   static bool _id(String value)=>value.length==32&&RegExp(r'^[a-f0-9]{32}$').hasMatch(value);
   static void _freezeOne(Database db,String table,String op){
     db.execute('CREATE TRIGGER cloud_freeze_'+table+'_'+op.toLowerCase()+
@@ -94,6 +95,17 @@ class CloudVaultPreparation {
         db.select('SELECT sequence FROM cloud_inbox_receipt WHERE operation_id=?',[row['operation_id']]).isNotEmpty){
         throw const JournalUnavailable();
       }
+    }
+    final retired=db.select('SELECT COUNT(*) AS n,COALESCE(SUM(length(CAST(wire AS BLOB))),0) AS bytes FROM cloud_retired_capture').single;
+    if((retired['n'] as int)>4096||(retired['bytes'] as int)>16*1024*1024||
+      db.select('SELECT r.operation_id FROM cloud_retired_capture r LEFT JOIN cloud_inbox_receipt i ON i.sequence=r.conflict_sequence WHERE i.sequence IS NULL OR i.digest!=r.conflict_digest OR i.target_id!=r.target_id OR EXISTS(SELECT 1 FROM cloud_local_capture c WHERE c.operation_id=r.operation_id) OR EXISTS(SELECT 1 FROM cloud_inbox_receipt j WHERE j.operation_id=r.operation_id) LIMIT 1').isNotEmpty){
+      throw const JournalUnavailable();
+    }
+    for(final row in db.select('SELECT operation_id,digest,conflict_digest,local_version,base_revision,length(CAST(wire AS BLOB)) AS bytes FROM cloud_retired_capture')){
+      if(!_id(row['operation_id'] as String)||!cloudDigestValid(row['digest'] as String)||
+        !cloudDigestValid(row['conflict_digest'] as String)||(row['local_version'] as int)<2||
+        (row['base_revision'] as int)<0||(row['bytes'] as int)<1||
+        (row['bytes'] as int)>CloudOperationCodec.maxWireBytes)throw const JournalUnavailable();
     }
     final count=db.select('SELECT COUNT(*) AS n FROM cloud_entry_map').single['n'] as int;
     if(count<1||count>ProductSnapshotCodec.maxEntries)throw const JournalUnavailable();
