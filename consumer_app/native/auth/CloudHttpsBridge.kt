@@ -43,6 +43,9 @@ internal class CloudHttpsBridge(
     private val active = AtomicReference<HttpsURLConnection?>(null)
     private val accountListener = FirebaseAuth.AuthStateListener { if (!current()) close() }
     private val routes = setOf("/v1/commit", "/v1/lookup", "/v1/feed")
+    private val backupRoutes = setOf("/v1/backup/reserve", "/v1/backup/lookup", "/v1/backup/finalize", "/v1/backup/history")
+    private val backupPart = Regex("^/v1/backup/([a-f0-9]{32})/([1-9][0-9]{0,9})/([a-f0-9]{32})/([a-f0-9]{64})/part-0(0[0-9]|1[0-9]|2[0-5])$")
+    private val maxPart = 4 * 1024 * 1024
     private val maxJson = 400 * 1024
     private val timeoutMs = 30000L
 
@@ -63,19 +66,34 @@ internal class CloudHttpsBridge(
             if (call.method == "isCurrent") {
                 reply.success(id == lease.id && current()); return@setMethodCallHandler
             }
-            if (call.method != "post") { reply.notImplemented(); return@setMethodCallHandler }
+            if (call.method !in setOf("post", "backupPut", "backupGet")) { reply.notImplemented(); return@setMethodCallHandler }
             try {
                 val path = call.argument<String>("path") ?: throw IllegalArgumentException()
                 val body = call.argument<ByteArray>("body") ?: throw IllegalArgumentException()
                 val limit = call.argument<Int>("maxResponseBytes") ?: throw IllegalArgumentException()
-                require(id == lease.id && current() && path in routes &&
-                    body.size in 1..maxJson && limit in 1..maxJson &&
-                    (path == "/v1/feed" || limit <= 4096))
-                require(requestScope(path, body))
+                require(id == lease.id && current())
+                val method = when (call.method) {
+                    "post" -> {
+                        require(path in routes || path in backupRoutes)
+                        require(body.size in 1..(if (path in backupRoutes) 16384 else maxJson))
+                        require(limit in 1..(if (path == "/v1/feed") maxJson else if (path == "/v1/backup/history") 16384 else 4096))
+                        require(requestScope(path, body))
+                        "POST"
+                    }
+                    "backupPut" -> {
+                        require(partScope(path) && body.size in 1..maxPart && limit in 1..4096)
+                        "PUT"
+                    }
+                    "backupGet" -> {
+                        require(partScope(path) && body.isEmpty() && limit in 1..maxPart)
+                        "GET"
+                    }
+                    else -> throw IllegalArgumentException()
+                }
                 require(busy.compareAndSet(false, true))
                 val owned = body.copyOf()
                 try {
-                    executor.execute { runRequest(path, owned, limit, reply) }
+                    executor.execute { runRequest(method, path, owned, limit, reply) }
                 } catch (_: Exception) {
                     owned.fill(0); busy.set(false); reject(reply)
                 }
@@ -85,14 +103,22 @@ internal class CloudHttpsBridge(
 
     // Native scope fence in addition to server enrollment authorization.
     // Only inspect routing fields; never decode encrypted journal content.
+    private fun partScope(path: String): Boolean {
+        val match = backupPart.matchEntire(path) ?: return false
+        return match.groupValues[1] == lease.vaultId &&
+            match.groupValues[2] == lease.epoch.toString()
+    }
+
     private fun requestScope(path: String, body: ByteArray): Boolean = try {
         val input = JSONObject(body.toString(Charsets.UTF_8))
-        val header = if (path == "/v1/feed") input else input.getJSONObject("header")
+        val header = if (path == "/v1/feed" || path in backupRoutes) input else input.getJSONObject("header")
         val epoch = header.get("epoch")
         header.get("vault") == lease.vaultId &&
             epoch is Number && epoch.toDouble() == lease.epoch.toDouble() &&
-            (path == "/v1/feed" || (header.get("format") == "NJR-CLOUD-OP-1" &&
-                header.getJSONArray("objects").length() == 0))
+            (path == "/v1/feed" || path == "/v1/backup/history" ||
+                (path in backupRoutes && header.get("format") == "NJR-BACKUP-POINT-1") ||
+                (path in routes && header.get("format") == "NJR-CLOUD-OP-1" &&
+                    header.getJSONArray("objects").length() == 0))
     } catch (_: Exception) { false }
 
     private fun current(): Boolean = try {
@@ -106,7 +132,7 @@ internal class CloudHttpsBridge(
         reply.error("CLOUD_UNAVAILABLE", "Cloud operation not confirmed", null)
     }
 
-    private fun runRequest(path: String, body: ByteArray, limit: Int, reply: MethodChannel.Result) {
+    private fun runRequest(method: String, path: String, body: ByteArray, limit: Int, reply: MethodChannel.Result) {
         val expired = AtomicBoolean(false)
         val deadline = SystemClock.elapsedRealtime() + timeoutMs
         var response: ByteArray? = null
@@ -138,19 +164,22 @@ internal class CloudHttpsBridge(
             c.useCaches = false
             c.connectTimeout = 10000
             c.readTimeout = 10000
-            c.requestMethod = "POST"
-            c.doOutput = true
-            c.setFixedLengthStreamingMode(body.size)
+            c.requestMethod = method
+            val responseType = if (method == "GET") "application/octet-stream" else "application/json"
             c.setRequestProperty("Authorization", "Bearer " + token)
-            c.setRequestProperty("Content-Type", "application/json")
-            c.setRequestProperty("Accept", "application/json")
+            if (method != "GET") {
+                c.doOutput = true
+                c.setFixedLengthStreamingMode(body.size)
+                c.setRequestProperty("Content-Type", if (method == "PUT") "application/octet-stream" else "application/json")
+            }
+            c.setRequestProperty("Accept", responseType)
             c.setRequestProperty("Accept-Encoding", "identity")
             c.setRequestProperty("Cache-Control", "no-store")
             check()
-            c.outputStream.use { it.write(body); it.flush() }
+            if (method != "GET") c.outputStream.use { it.write(body); it.flush() }
             check()
             require(c.responseCode == 200)
-            require(c.contentType?.substringBefore(';')?.trim()?.lowercase() == "application/json")
+            require(c.contentType?.substringBefore(';')?.trim()?.lowercase() == responseType)
             require(c.contentEncoding == null || c.contentEncoding == "identity")
             val length = c.getHeaderField("Content-Length")
             if (length != null) require(length.toLong() in 1L..limit.toLong())
@@ -168,6 +197,7 @@ internal class CloudHttpsBridge(
                 }
                 response = output.toByteArray()
                 require(response!!.isNotEmpty() && (length == null || response!!.size.toLong() == length.toLong()))
+                if (method == "GET") require(response!!.size == limit)
                 check()
             } finally { buffer.fill(0); output.reset() }
         } catch (_: Exception) {

@@ -1,4 +1,7 @@
 import 'dart:io';
+import 'package:navin_journal_core/cloud_backup_publisher.dart';
+import 'package:navin_journal_core/cloud_backup_gateway_client.dart';
+import 'package:navin_journal_core/cloud_gateway_client.dart';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:test/test.dart';
@@ -48,6 +51,33 @@ class ConflictPort implements CloudDispatchPort{
     return CloudLookup(operationId:op.header.operationId,digest:op.digest,
       vaultId:ns.vaultId,epoch:ns.epoch,targetId:op.header.targetId,
       revision:valid?1:0,confirmed:won,sequence:won?1:null);
+  }
+}
+class BackupExchangeFixture implements CloudGatewayExchange,BackupBinaryExchange {
+  bool active=true,loseAck=false,corrupt=false;
+  String state='absent';
+  int uploads=0,finalizations=0;
+  final Map<String,Uint8List> stored={};
+  @override Future<bool> isCurrent(String leaseId)async=>active;
+  Uint8List reply(Map<String,Object> value)=>Uint8List.fromList(utf8.encode(jsonEncode(value)));
+  @override Future<Uint8List> post({required String leaseId,required String path,
+    required Uint8List body,required int maxResponseBytes})async{
+    final d=jsonDecode(utf8.decode(body)) as Map<String,dynamic>;
+    if(path.endsWith('/lookup'))return reply({'status':state,'point':d['point'],
+      'digest':await cloudCipherDigest(body),'bytes':(d['archiveLength'] as int)+(d['ledgerLength'] as int)});
+    if(path.endsWith('/reserve')){state='reserved';return reply({'status':state});}
+    if(path.endsWith('/finalize')){
+      finalizations++;state='verified';
+      if(loseAck)throw StateError('fixture acknowledgement lost');
+      return reply({'status':state,'sequence':1});
+    }
+    throw StateError('unexpected route');
+  }
+  @override Future<Uint8List> backupPut({required String leaseId,required String path,required Uint8List body})async{
+    uploads++;stored[path]=Uint8List.fromList(body);return reply({'status':'verified-part'});
+  }
+  @override Future<Uint8List> backupGet({required String leaseId,required String path,required int exactLength})async{
+    final bytes=Uint8List.fromList(stored[path]!);if(corrupt)bytes[0]^=1;return bytes;
   }
 }
 void main(){
@@ -432,6 +462,29 @@ void main(){
       expect((await root.list().toList()).where((f)=>f.path.contains('.navin-cloud-quarantine-')),isEmpty);
       expect((await open().readCapture(id,secret))!.digest,first.digest);
     }finally{destinationKey.destroy();}
+  });
+
+  test('backup client reconciles lost finalization response and refuses corrupt readback',()async{
+    await save();
+    final spool=await Directory(root.path+'/publish-fixture').create();
+    const point='dddddddddddddddddddddddddddddddd',lease='eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
+    await CloudBackupFixture.exportPair(path:path,key:key,media:media,scope:ns,pointId:point,
+      recoverySecret:secret,spool:spool);
+    final exchange=BackupExchangeFixture()..corrupt=true;
+    final client=CloudBackupGatewayClient(scope:ns,leaseId:lease,exchange:exchange,binary:exchange,qaEnabled:true);
+    final publisher=CloudBackupPublisher(client);
+    Future<BackupPublishResult> publish()=>publisher.publish(spool:spool,scope:ns,pointId:point,recoverySecret:secret);
+    expect(await publish(),BackupPublishResult.uncertain);
+    expect(exchange.finalizations,0);
+    exchange.corrupt=false;exchange.loseAck=true;
+    expect(await publish(),BackupPublishResult.verified);
+    expect(exchange.finalizations,1);
+    final count=exchange.uploads;
+    expect(await publish(),BackupPublishResult.verified);
+    expect(exchange.uploads,count);
+    client.close();
+    expect(await publish(),BackupPublishResult.uncertain);
+    expect(exchange.uploads,count);
   });
 
 }
