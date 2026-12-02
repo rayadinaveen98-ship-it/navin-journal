@@ -1,6 +1,8 @@
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:navin_journal_core/account_binding_store.dart';
+import 'package:navin_journal_core/cloud_lifecycle_store.dart';
+import 'package:navin_journal_core/cloud_recovery_store.dart';
 import '../account/google_account_controller.dart';
 import 'package:navin_journal_core/native_restore_publisher.dart';
 import 'package:navin_journal_editor/metadata_recovery_worker.dart';
@@ -20,6 +22,7 @@ import '../first_run/first_run_controller.dart';
 /// QA-only first-run adapter for schema 3. Explicit compile-time opt-in only.
 /// Same canonical active path as schema 2: cannot create a parallel empty
 /// journal if old data exists. No automatic migration/reset or recovery.
+enum LocalCloudReadiness {unlinked,legacyJournal,linkedNotActivated,localRecoveryPending,uncertain}
 class MetadataConsumerVault implements FirstRunPort {
   MetadataConsumerVault({
     required Future<Directory> Function() privateRoot,
@@ -431,7 +434,7 @@ class MetadataConsumerVault implements FirstRunPort {
   Future<T> _accountOperation<T>(Future<T> Function(AccountBindingStore,Uint8List) action)=>
     _exclusive((root)async{
       final current=_worker,dir=_active(root);
-      if(current==null||current.busy||current.requiresReopen||
+      if(current==null||current.busy||current.requiresReopen||current.recoveryPending||
         !await _validLayout(dir)||await _mediaRecoveryPending(root)||
         !await _absent(_eraseMarker(root).path))throw StateError('Journal unavailable');
       final envelope=await _keys(dir).readEnvelope();
@@ -441,6 +444,27 @@ class MetadataConsumerVault implements FirstRunPort {
       finally{raw.fillRange(0,raw.length,0);}
     });
   Future<VaultAccountBinding?> readAccountBinding()=>_accountOperation((store,key)=>store.read(key));
+  /// Read-only local readiness projection. No Firebase call, remote scope
+  /// allocation, recovery key generation or native transport lease.
+  /// Even a matching binding is NOT a confirmed current cloud account.
+  Future<LocalCloudReadiness> readLocalCloudReadiness()async{
+    try{
+      final current=_worker;
+      if(current==null||current.busy||current.requiresReopen||current.recoveryPending){
+        return LocalCloudReadiness.localRecoveryPending;
+      }
+      return await _accountOperation((store,key)async{
+        if(await CloudLifecycleStore.blocksCloud(store.root)||
+          !await _absent(store.root.path+'/'+CloudRecoveryStore.stageName)){
+          return LocalCloudReadiness.localRecoveryPending;
+        }
+        final binding=await store.read(key);
+        if(binding==null)return LocalCloudReadiness.unlinked;
+        if(!current.mediaFixture)return LocalCloudReadiness.legacyJournal;
+        return LocalCloudReadiness.linkedNotActivated;
+      });
+    }catch(_){return LocalCloudReadiness.uncertain;}
+  }
   Future<void> linkConfirmedAccount(GoogleAccount expected,GoogleAccountPort port)=>
     _accountOperation((store,key)async{
       // Reconfirm provider session after explicit user consent.

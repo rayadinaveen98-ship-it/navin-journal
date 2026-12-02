@@ -51,6 +51,25 @@ void main(){
     expect(state['journalPresentation'][0]['cover'],'clay');
     expect(state['profile']['defaultJournalId'],state['journals'][0]['id']);
   });
+  test('local cloud readiness never grants activation for a linked legacy journal',()async{
+    await vault!.createFirstJournal(request);
+    const account=GoogleAccount(project:'fixture-project',uid:'fictional-a',subject:'subject-a',
+      email:'fictional@example.test',name:'Sample',created:false);
+    expect(await vault!.readLocalCloudReadiness(),LocalCloudReadiness.unlinked);
+    await vault!.linkConfirmedAccount(account,_AccountPort(account));
+    expect(await vault!.readLocalCloudReadiness(),LocalCloudReadiness.legacyJournal);
+  });
+  test('linked media QA journal still requires enrollment and service verification',()async{
+    await vault!.close();
+    vault=MetadataConsumerVault(privateRoot:()async=>root,protector:protector,mediaQa:true);
+    await vault!.createFirstJournal(request);
+    const account=GoogleAccount(project:'fixture-project',uid:'fictional-a',subject:'subject-a',
+      email:'fictional@example.test',name:'Sample',created:false);
+    await vault!.linkConfirmedAccount(account,_AccountPort(account));
+    expect(await vault!.readLocalCloudReadiness(),LocalCloudReadiness.linkedNotActivated);
+    await vault!.suspend();
+    expect(await vault!.readLocalCloudReadiness(),LocalCloudReadiness.localRecoveryPending);
+  });
   test('explicit binding survives reopen and signout without modifying journal',()async{
     await vault!.createFirstJournal(request);
     const account=GoogleAccount(project:'fixture-project',uid:'fictional-a',subject:'subject-a',

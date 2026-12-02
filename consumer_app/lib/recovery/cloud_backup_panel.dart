@@ -21,7 +21,8 @@ abstract interface class CloudBackupSettingsPort {
   Future<void> runOrReconcile();
 }
 class CloudBackupPanel extends StatefulWidget {
-  const CloudBackupPanel({super.key,this.port,this.enabled=true});
+  const CloudBackupPanel({super.key,this.port,this.enabled=true,this.localStatus});
+  final String? localStatus;
   final CloudBackupSettingsPort? port;
   final bool enabled;
   @override State<CloudBackupPanel> createState()=>_CloudBackupPanelState();
@@ -85,6 +86,10 @@ class _CloudBackupPanelState extends State<CloudBackupPanel> {
         v?.pending==true?'An unfinished backup must be checked before starting another.':
         'Encrypted recovery points. Your recovery key is required to open them.',
         style:Theme.of(context).textTheme.bodyMedium),
+      if(port==null&&widget.localStatus!=null)...[
+        const SizedBox(height:12),
+        Text(widget.localStatus!,style:Theme.of(context).textTheme.bodyMedium?.copyWith(color:p.secondary)),
+      ],
       if(port!=null)...[
         const SizedBox(height:16),
         Semantics(liveRegion:true,child:Text(_message??(!available?

@@ -36,3 +36,30 @@ Deno.test("unknown upload acknowledgement needs exact readback; corrupt readback
   await run();check(receipts===1);corrupt=true;
   let rejected=false;try{await run();}catch{rejected=true;}check(rejected&&receipts===1);
 });
+
+Deno.test("finalization requires both complete file hashes, not merely matching parts",async()=>{
+  const good=await descriptor();
+  let current={...good,archiveDigest:"f".repeat(64)},finalized=0,reads=0;
+  const identity:IdentityVerifier={async verifyIdToken(){
+    const now=Math.floor(Date.now()/1000);
+    return {uid:"fixture",iss:"https://securetoken.google.com/navin-journal",aud:"navin-journal",
+      role:"authenticated",email_verified:true,firebase:{sign_in_provider:"google.com"},exp:now+60,auth_time:now};
+  }};
+  const db:BackupBackend={
+    async authorize(){return true;},async consumeRate(){return true;},
+    async backupReserve(){return {};},async backupLookup(){return {};},
+    async backupGet(){return {descriptor:current,status:"reserved"};},
+    async backupFinalize(){finalized++;return {status:"verified",sequence:1};},
+    async backupHistory(){return [];},async createOnly(){throw Error("unexpected write");},
+    async readExact(_path,length){reads++;check(length===bytes.length);return new Uint8Array(bytes);},
+    async backupReadback(){throw Error("unexpected receipt");}
+  };
+  const core=new BackupGatewayCore(identity,db);
+  for(const bad of [{...good,archiveDigest:"f".repeat(64)},{...good,ledgerDigest:"e".repeat(64)}]){
+    current=bad;let rejected=false;
+    try{await core.control("Bearer fixture","finalize",current);}catch{rejected=true;}
+    check(rejected&&finalized===0);
+  }
+  current=good;await core.control("Bearer fixture","finalize",current);
+  check(finalized===1&&reads===6);
+});

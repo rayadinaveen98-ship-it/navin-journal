@@ -5,7 +5,8 @@ import 'backup_service.dart';
 import 'cloud_backup_panel.dart';
 
 class BackupScreen extends StatefulWidget {
-  const BackupScreen({super.key, required this.service, this.cloud});
+  const BackupScreen({super.key, required this.service, this.cloud,this.localCloudStatus});
+  final String? localCloudStatus;
   final CloudBackupSettingsPort? cloud;
   final JournalBackupService service;
   @override State<BackupScreen> createState() => _BackupScreenState();
@@ -71,7 +72,7 @@ class _BackupScreenState extends State<BackupScreen> {
         const Text('QA only. Recovery into an active journal is not available yet. Do not rely on this build for private diaries.'),
         const SizedBox(height: 24),
         if (_key == null) ...[
-          CloudBackupPanel(port: widget.cloud, enabled: !_busy),
+          CloudBackupPanel(port: widget.cloud, enabled: !_busy,localStatus:widget.localCloudStatus),
           const SizedBox(height: 28),
           Text('Manual archive', style: Theme.of(context).textTheme.titleLarge),
           const SizedBox(height: 8),

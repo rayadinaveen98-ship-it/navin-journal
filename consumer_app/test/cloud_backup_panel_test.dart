@@ -21,6 +21,13 @@ void main(){
     expect(find.text('Back up now'),findsNothing);
     expect(find.byType(SwitchListTile),findsNothing);
   });
+  testWidgets('local account status never enables cloud controls',(tester)async{
+    await tester.pumpWidget(MaterialApp(theme:JournalTheme.light(),home:const Scaffold(
+      body:SingleChildScrollView(child:CloudBackupPanel(localStatus:'Local journal linked. Cloud enrollment required.')))));
+    expect(find.textContaining('Local journal linked'),findsOneWidget);
+    expect(find.text('Back up now'),findsNothing);
+    expect(find.byType(SwitchListTile),findsNothing);
+  });
   testWidgets('preferences read back and pending action remains truthful',(tester)async{
     final fixture=Fixture();
     await tester.pumpWidget(MaterialApp(theme:JournalTheme.dark(),home:Scaffold(

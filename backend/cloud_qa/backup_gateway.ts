@@ -1,4 +1,5 @@
 // R07-E3c: QA-only backup gateway. Server never decrypts journal bytes.
+import {createHash} from "node:crypto";
 import {authorizeGateway,GatewayRejected,MAX_PART,readBounded,sha256,
   type IdentityVerifier,type GatewayBackend,type Scope} from "./gateway_core.ts";
 function check(v:unknown):asserts v{if(!v)throw new GatewayRejected();}
@@ -46,7 +47,36 @@ export class BackupGatewayCore{
     const p=await parseBackupPoint(input),uid=await this.uid(bearer,p.descriptor,action==="finalize"?"finalize":action);
     if(action==="reserve")return this.db.backupReserve(uid,p);
     if(action==="lookup")return this.db.backupLookup(uid,p);
+    // Per-part receipts are insufficient: an internally inconsistent
+    // descriptor could otherwise publish an archive which cannot restore.
+    // Stream the immutable stored parts through two independent hashes.
+    // This work is bounded by the descriptor (26 parts, 100 MiB total)
+    // and the persistent finalize request limit. Deployment must budget
+    // these additional internal Storage reads, not just client downloads.
+    const d=p.descriptor;
+    const row=record(await this.db.backupGet(uid,d,d.point,p.digest),["descriptor","status"]);
+    check(row.status==="reserved"||row.status==="verified");
+    const stored=await parseBackupPoint(row.descriptor);
+    check(stored.digest===p.digest&&stored.bytes===p.bytes);
+    const archive=createHash("sha256"),ledger=createHash("sha256");
+    let archiveBytes=0,ledgerBytes=0;
+    for(let i=0;i<d.parts.length;i++){
+      check(await this.db.authorize(uid,d));
+      const expected=d.parts[i],path=this.partPath(d,i);
+      const bytes=await this.db.readExact(path,expected.length);
+      try{
+        check(bytes.length===expected.length&&await sha256(bytes)===expected.sha256);
+        if(expected.file==="journal.njr"){archive.update(bytes);archiveBytes+=bytes.length;}
+        else{ledger.update(bytes);ledgerBytes+=bytes.length;}
+      }finally{bytes.fill(0);}
+    }
+    check(archiveBytes===d.archiveLength&&ledgerBytes===d.ledgerLength&&
+      archive.digest("hex")===d.archiveDigest&&ledger.digest("hex")===d.ledgerDigest);
+    check(await this.db.authorize(uid,d));
     return this.db.backupFinalize(uid,p);
+  }
+  private partPath(d:BackupDescriptor["descriptor"],ordinal:number){
+    return "backup/v1/"+d.vault+"/"+d.epoch+"/"+d.point+"/part-"+String(ordinal).padStart(3,"0");
   }
   private async part(bearer:string,s:Scope,point:string,digest:string,ordinal:number,action:"upload"|"download"){
     const scope={vault:hex(s.vault,32),epoch:int(s.epoch,1,2147483647)};
@@ -57,7 +87,7 @@ export class BackupGatewayCore{
     const p=await parseBackupPoint(row.descriptor),d=p.descriptor;
     check(p.digest===digest&&d.point===point&&d.vault===scope.vault&&d.epoch===scope.epoch&&ordinal<d.parts.length);
     const expected=d.parts[ordinal];
-    const path="backup/v1/"+d.vault+"/"+d.epoch+"/"+d.point+"/part-"+String(ordinal).padStart(3,"0");
+    const path=this.partPath(d,ordinal);
     return {uid,p,expected,path,status:row.status};
   }
   async upload(bearer:string,s:Scope,point:string,digest:string,ordinal:number,body:ReadableStream<Uint8Array>|null){

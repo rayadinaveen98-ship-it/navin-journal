@@ -28,12 +28,38 @@ class _MetadataConsumerAppState extends State<MetadataConsumerApp>{
   late final _controller=FirstRunController(_vault);
   final _preferences=PreferencesController(AndroidPreferencesPort());
   final _privacy=StartupPrivacy(AndroidPrivacyPort());
-  bool _transition=false,_privacyDialogOpen=false;
+  bool _transition=false,_privacyDialogOpen=false,_backupOpening=false;
   static const _authQa=bool.fromEnvironment('NAVIN_AUTH_QA');
   Future<void> _openAccount(BuildContext context)async{
     if(_transition||_vault.worker.busy||_vault.worker.requiresReopen)return;
     await Navigator.push(context,MaterialPageRoute(builder:(_)=>GoogleAccountScreen(
       port:AndroidGoogleAccountPort(),readBinding:_vault.readAccountBinding,link:_vault.linkConfirmedAccount)));
+  }
+  Future<void> _openBackup(BuildContext context)async{
+    if(_transition||_backupOpening||!_privacy.allowed||_privacy.busy||
+      _vault.worker.busy||_vault.worker.requiresReopen||_vault.worker.recoveryPending||
+      ModalRoute.of(context)?.isCurrent!=true)return;
+    _backupOpening=true;
+    try{
+      final status=_authQa?await _vault.readLocalCloudReadiness():null;
+      if(!mounted||!context.mounted||_transition||!_privacy.allowed||
+        _vault.worker.busy||_vault.worker.requiresReopen||_vault.worker.recoveryPending||
+        ModalRoute.of(context)?.isCurrent!=true)return;
+      final message=switch(status){
+        LocalCloudReadiness.unlinked=>'No local account binding. You can use manual encrypted archives without an account.',
+        LocalCloudReadiness.legacyJournal=>'Your linked journal uses the earlier storage format. Its existing pages are preserved.',
+        LocalCloudReadiness.linkedNotActivated=>'Local journal linked. Cloud enrollment and service verification are still required.',
+        LocalCloudReadiness.localRecoveryPending=>'Resolve the local recovery operation before cloud activation.',
+        LocalCloudReadiness.uncertain=>'Local account readiness could not be verified.',
+        null=>null,
+      };
+      final worker=_vault.worker;
+      await Navigator.push(context,MaterialPageRoute(builder:(_)=>BackupScreen(
+        localCloudStatus:message,
+        service:worker.mediaFixture?MediaQaBackupService(worker,
+          ArchiveSpoolFixture(privateRoot:AndroidBackupDocuments().privateRoot),AndroidBackupDocuments()):
+          MetadataBackupService(worker,AndroidBackupDocuments()))));
+    }finally{_backupOpening=false;}
   }
   final _messenger=GlobalKey<ScaffoldMessengerState>();
   void _report(String text){
@@ -117,8 +143,5 @@ class _MetadataConsumerAppState extends State<MetadataConsumerApp>{
           spool:_vault.mediaQa?ArchiveSpoolFixture(privateRoot:AndroidBackupDocuments().privateRoot):null,
           restoreSpool:_vault.mediaQa?_vault.restoreMediaSpool:null),
         home:(context)=>MetadataConsumerHome(worker:_vault.worker,preferences:_preferences,openPrivacy:_openPrivacy,openAccount:_authQa?_openAccount:null,
-          openBackup:(ctx) async {await Navigator.push(ctx,MaterialPageRoute(builder:(_)=>BackupScreen(
-            service:_vault.worker.mediaFixture?MediaQaBackupService(_vault.worker,
-              ArchiveSpoolFixture(privateRoot:AndroidBackupDocuments().privateRoot),AndroidBackupDocuments()):
-              MetadataBackupService(_vault.worker,AndroidBackupDocuments()))));})))));
+          openBackup:_openBackup)))));
 }
