@@ -47,7 +47,23 @@ if auth_qa:
     for name, value in fields.items():
         ET.SubElement(resources, "string", {"name": name, "translatable": "false"}).text = value
     ET.ElementTree(resources).write(values / "navin_identity_qa.xml", encoding="utf-8", xml_declaration=True)
+    if not os.environ.get("NJ_QA_KEYSTORE_PATH") or not os.environ.get("NJ_QA_KEYSTORE_PASSWORD"):
+        raise SystemExit("Persistent QA signing configuration required")
     s += """
+android {
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file(System.getenv("NJ_QA_KEYSTORE_PATH"))
+            storeType = "PKCS12"
+            storePassword = System.getenv("NJ_QA_KEYSTORE_PASSWORD")
+            keyAlias = "navin-journal-qa"
+            keyPassword = System.getenv("NJ_QA_KEYSTORE_PASSWORD")
+        }
+    }
+    buildTypes.getByName("debug") {
+        signingConfig = signingConfigs.getByName("debug")
+    }
+}
 dependencies {
     implementation("androidx.credentials:credentials:1.5.0")
     implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
