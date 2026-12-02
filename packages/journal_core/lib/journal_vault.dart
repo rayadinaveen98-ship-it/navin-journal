@@ -33,12 +33,17 @@ import 'encrypted_media_store.dart';
 import 'streaming_media_archive.dart';
 import 'staged_product_restore.dart' show ProductRestoreRejected;
 
+import 'cloud_inbound.dart';
+import 'cloud_object_codec.dart';
+import 'cloud_operation_codec.dart';
+
 part 'metadata_migration.dart';
 part 'metadata_fixture_store.dart';
 part 'metadata_archive_store.dart';
 part 'media_catalog_migration.dart';
 part 'media_archive_fixture_store.dart';
 part 'cloud_vault_preparation.dart';
+part 'cloud_vault_inbound.dart';
 
 class JournalConflict implements Exception {
   const JournalConflict();

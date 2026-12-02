@@ -64,11 +64,18 @@ class CloudVaultPreparation {
       db.select('SELECT id FROM attachments LIMIT 1').isNotEmpty){
       throw const JournalUnavailable();
     }
-    // Only an untouched bootstrap is allowed at this substage. Later
-    // typed transaction support must explicitly replace this gate.
-    if(checkpoint.single['cursor']!=0||checkpoint.single['head']!=0||
-      db.select('SELECT sequence FROM cloud_inbox_receipt LIMIT 1').isNotEmpty||
-      db.select('SELECT sequence FROM cloud_inbox_blocked LIMIT 1').isNotEmpty){
+    final cursor=checkpoint.single['cursor'] as int,head=checkpoint.single['head'] as int;
+    final stats=db.select('SELECT COUNT(*) AS n,COALESCE(MIN(sequence),0) AS first,COALESCE(MAX(sequence),0) AS last,COALESCE(SUM(length(CAST(wire AS BLOB))),0) AS bytes FROM cloud_inbox_receipt').single;
+    if(cursor<0||head<cursor||head>4096||stats['n']!=cursor||
+      stats['first']!=(cursor==0?0:1)||stats['last']!=cursor||
+      (stats['bytes'] as int)>16*1024*1024||
+      (cursor==0?head!=0:db.select('SELECT head FROM cloud_inbox_receipt WHERE sequence=?',[cursor]).single['head']!=head)){
+      throw const JournalUnavailable();
+    }
+    final blocked=db.select('SELECT sequence,head,length(CAST(wire AS BLOB)) AS bytes FROM cloud_inbox_blocked');
+    if(blocked.length>1||(blocked.isNotEmpty&&(blocked.single['sequence']!=cursor+1||
+      (blocked.single['head'] as int)<max(head,cursor+1)||(blocked.single['head'] as int)>4096||
+      (blocked.single['bytes'] as int)>CloudOperationCodec.maxWireBytes))){
       throw const JournalUnavailable();
     }
     final count=db.select('SELECT COUNT(*) AS n FROM cloud_entry_map').single['n'] as int;
@@ -77,7 +84,7 @@ class CloudVaultPreparation {
     // No routing ID may equal ANY local entry ID, mapped or unmapped.
     for(final row in mappings){
       final target=row['target_id'] as String,entryId=row['entry_id'] as String;
-      if(!_id(target)||!_id(entryId)||row['remote_revision']!=0||
+      if(!_id(target)||!_id(entryId)||(row['remote_revision'] as int)>0x7fffffff||
         db.select('SELECT id FROM entries WHERE id=?',[target]).isNotEmpty){
         throw const JournalUnavailable();
       }
@@ -85,6 +92,8 @@ class CloudVaultPreparation {
       if(entry.length!=1||entry.single['version']!=row['local_version']||
         entry.single['deleted_at_ms']!=null)throw const JournalUnavailable();
       MetadataFixtureStore._writable(db,entry.single['journal_id'] as String);
+      final remote=db.select('SELECT COALESCE(MAX(revision),0) AS r FROM cloud_inbox_receipt WHERE target_id=?',[target]).single['r'];
+      if(remote!=row['remote_revision'])throw const JournalUnavailable();
     }
   }
 
