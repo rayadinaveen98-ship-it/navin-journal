@@ -87,3 +87,5 @@ R07-A (2026-12-02): verified Drive API backup use requires prior express written
 R07-B1 (2026-12-02): founder approved Firebase Auth + dedicated limited Supabase Free direction; provider-neutral encrypted object codec, bounded part and encrypted manifest protocol source-staged; five tests authored, not run. R07-B2 durable encrypted outbox/operation protocol next. No provider project created or cloud traffic. No billing.
 
 R07-B2 (2026-12-02): authenticated immutable cloud operation and encrypted append-only offline outbox source-staged, six regression tests authored, not run. Exact receipt and epoch/base reconciliation guards, bounded retries and preserved conflicts; actual remote CAS, atomic local capture, scheduling and backend integration pending. No cloud traffic/CI. Next R07-C backend design and Firebase identity handoff.
+
+R07-C1 (2026-12-02): source draft of Supabase QA schema/RLS, service-only reservation and atomic CAS, fixture SQL and manual Firebase role claim plan staged. No live database/Storage operations or migration, SQL tests not run. Next R07-C2 trusted gateway, complete quota and identity handoff. No billing.
