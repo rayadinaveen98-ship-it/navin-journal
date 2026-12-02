@@ -86,6 +86,16 @@ class _GoogleAccountScreenState extends State<GoogleAccountScreen>{
           JournalAction(label:'Link this journal',onPressed:_busy?null:()=>_bind(account)),
         if(_fresh&&account!=null)
           JournalAction(label:'Continue to journal setup',onPressed:_busy?null:()=>Navigator.pop(context,true)),
+        if(!_fresh)...[
+          const SizedBox(height:24),
+          JournalSurface(child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+            Text('Account and data',style:Theme.of(context).textTheme.titleLarge),
+            const SizedBox(height:8),
+            const Text('Signing out retains your local journal and existing cloud copies. It does not delete your account.'),
+            const SizedBox(height:12),
+            const Text('Cloud disconnect and cloud or app-account deletion are not enabled in this QA build. Erase local data separately using the privacy controls. Previously exported archives remain unchanged.'),
+          ])),
+        ],
         if(_fresh)TextButton(onPressed:_busy?null:()=>Navigator.pop(context,false),child:const Text('Return to local setup')),
       ]))));
   });

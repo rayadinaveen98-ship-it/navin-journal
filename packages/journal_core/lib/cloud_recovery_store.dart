@@ -11,6 +11,7 @@ import 'package:navin_journal_recovery_archive_spike/recovery_archive.dart';
 import 'account_binding_store.dart';
 import 'cloud_object_codec.dart';
 import 'native_restore_publisher.dart';
+import 'cloud_lifecycle_store.dart';
 
 class CloudRecoveryRejected implements Exception {
   const CloudRecoveryRejected();
@@ -74,6 +75,7 @@ class CloudRecoveryStore {
   Future<void> _check(Uint8List dek,VaultAccountBinding account)async{
     if(dek.length!=32||await _type(bindingStore.root.path)!=FileSystemEntityType.directory||
       await _type(_stage.path)!=FileSystemEntityType.notFound)throw const CloudRecoveryRejected();
+    if(await CloudLifecycleStore.blocksCloud(bindingStore.root))throw const CloudRecoveryRejected();
     final binding=await bindingStore.read(dek);
     if(binding==null||!binding.matches(account))throw const CloudRecoveryRejected();
   }
