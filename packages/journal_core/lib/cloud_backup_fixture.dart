@@ -198,4 +198,197 @@ class CloudBackupFixture {
       wrapping?.fillRange(0,wrapping.length,0);clear?.fillRange(0,clear.length,0);
     }
   }
+  /// Validate the archived routing ledger against the restored journal,
+  /// inside a rollback-only schema-5 transaction. The candidate remains
+  /// schema 4, with no installed cloud identity, cursor or dispatch queue.
+  static Future<void> _validateRestoredLedger({required MediaRestoreCandidate candidate,
+    required TestVaultKey key,required CloudNamespace scope,required Map<String,dynamic> ledger,
+    required Uint8List root})async{
+    final db=MetadataMigration._open(candidate.databasePath,key,readOnly:false);
+    try{
+      db.execute('PRAGMA temp_store = MEMORY');
+      db.execute('BEGIN IMMEDIATE');
+      try{
+        MediaCatalogMigration._verifySchema(db);
+        CloudVaultPreparation._create(db);
+        // Names and columns come only from the frozen local schema.
+        // Do not interpolate untrusted archive keys into SQL.
+        for(final table in _tables.keys){
+          db.execute('DROP TRIGGER cloud_freeze_'+table+'_insert');
+          final columns=db.select('PRAGMA table_info('+table+')')
+            .map((r)=>r['name'] as String).toList();
+          final rows=ledger[table] as List;
+          for(final value in rows){
+            if(value is! Map||value.length!=columns.length||
+              !columns.every(value.containsKey))throw const ArchiveRejected();
+            db.execute('INSERT INTO '+table+'('+columns.join(',')+') VALUES('+
+              List.filled(columns.length,'?').join(',')+')',
+              [for(final name in columns)value[name]]);
+          }
+          CloudVaultPreparation._freezeOne(db,table,'INSERT');
+        }
+        db.userVersion=CloudVaultPreparation.version;
+        CloudVaultPreparation._verify(db,scope.vaultId,scope.epoch);
+        final snapshot=MetadataFixtureStore._capture(db);
+        await MetadataFixtureStore._validate(snapshot);
+        // Verify every pending/retired capture against the exact saved
+        // local version AND its preceding revision, not just AEAD.
+        for(final table in ['cloud_local_capture','cloud_retired_capture']){
+          for(final row in db.select('SELECT * FROM '+table)){
+            final map=db.select('SELECT entry_id,local_version FROM cloud_entry_map WHERE target_id=?',[row['target_id']]).single;
+            final id=map['entry_id'] as String,v=row['local_version'] as int;
+            final saved=v==map['local_version']?MetadataFixtureStore._entryRow(db,id,v):
+              db.select('SELECT * FROM revisions WHERE entry_id=? AND version=?',[id,v]).single;
+            final prior=db.select('SELECT * FROM revisions WHERE entry_id=? AND version=?',[id,v-1]).single;
+            final op=await CloudOperationCodec().parse(jsonDecode(row['wire'] as String) as Map<String,dynamic>);
+            final clear=await CloudOperationCodec().open(op,root,scope);
+            try{
+              final value=jsonDecode(utf8.decode(clear));
+              final content=CloudVaultInboundFixture._content(saved,MetadataFixtureStore._annotation(snapshot,id,v));
+              if(value is! Map<String,dynamic>||value.length!=content.length+2||
+                value['format']!='NJR-RICH-EDIT-1'||!content.keys.every(value.containsKey)||
+                await CloudVaultInboundFixture._digest(content)!=await CloudVaultInboundFixture._digest(
+                  {for(final k in content.keys)k:value[k]})||
+                value['baseDigest']!=await CloudVaultInboundFixture._digest(
+                  CloudVaultInboundFixture._content(prior,MetadataFixtureStore._annotation(snapshot,id,v-1)))){
+                throw const ArchiveRejected();
+              }
+            }finally{clear.fillRange(0,clear.length,0);}
+          }
+        }
+        // Each mapped target must have contiguous acknowledged revisions.
+        var high=0;
+        final seen=<String,int>{};
+        for(final row in db.select('SELECT * FROM cloud_inbox_receipt ORDER BY sequence')){
+          final target=row['target_id'] as String;
+          final revision=(seen[target]??0)+1;
+          if(row['revision']!=revision||(row['head'] as int)<high||
+            db.select('SELECT target_id FROM cloud_entry_map WHERE target_id=?',[target]).length!=1){
+            throw const ArchiveRejected();
+          }
+          seen[target]=revision;high=row['head'] as int;
+        }
+        // Compare normalized SQL readback to exact archived records.
+        for(final pair in _tables.entries){
+          final actual=db.select('SELECT * FROM '+pair.key+' ORDER BY '+pair.value)
+            .map((r)=>Map<String,Object?>.from(r)).toList();
+          final expected=ledger[pair.key] as List;
+          if(actual.length!=expected.length)throw const ArchiveRejected();
+          for(var i=0;i<actual.length;i++){
+            final archived=expected[i] as Map;
+            if(actual[i].entries.any((p)=>!archived.containsKey(p.key)||archived[p.key]!=p.value)){
+              throw const ArchiveRejected();
+            }
+          }
+        }
+      }finally{db.execute('ROLLBACK');}
+      MediaCatalogMigration._verifySchema(db);
+    }finally{db.close();}
+  }
+
+  /// Restore into a new, unmarked private quarantine container.
+  /// The caller holds exclusive source/destination leases. Cloud ledger
+  /// remains encrypted and is never promoted to a live queue. No account
+  /// binding, consent, recovery root, or device credentials are restored.
+  /// A later explicit reconciliation/activation protocol is mandatory.
+  static Future<CloudRestoreQuarantine> prepareRestore({required Directory spool,
+    required Directory privateParent,required TestVaultKey destinationKey,
+    required String destinationVaultId,required CloudNamespace scope,
+    required String pointId,required Uint8List recoverySecret,
+    void Function(String)? injectFailure})async{
+    if(recoverySecret.length!=32||
+      await FileSystemEntity.type(privateParent.path,followLinks:false)!=FileSystemEntityType.directory){
+      throw const ArchiveRejected();
+    }
+    final root=Uint8List.fromList(recoverySecret);
+    RecoveryKey? archiveKey;
+    Directory? quarantine;
+    try{
+      final verified=await verifyPair(spool:spool,scope:scope,pointId:pointId,recoverySecret:root);
+      archiveKey=await _archiveKey(root,scope);
+      quarantine=await privateParent.createTemp('.navin-cloud-quarantine-');
+      final source=File(spool.path+'/journal.njr');
+      final input=await source.open();
+      final hash=Sha256().newHashSink();
+      var consumed=0;
+      late final MediaRestoreCandidate candidate;
+      try{
+        candidate=await MediaArchiveFixtureStore.prepareV5(privateParent:quarantine,
+          destinationKey:destinationKey,destinationVaultId:destinationVaultId,
+          recoveryKey:archiveKey,read:(maximum)async{
+            final bytes=await input.read(maximum);
+            consumed+=bytes.length;
+            if(consumed>maxArchiveBytes)throw const ArchiveRejected();
+            hash.add(bytes);return bytes;
+          });
+      }finally{hash.close();await input.close();}
+      final digest=(await hash.hash()).bytes.map((b)=>b.toRadixString(16).padLeft(2,'0')).join();
+      if(consumed!=verified['archive']['length']||digest!=verified['archive']['sha256']){
+        throw const ArchiveRejected();
+      }
+      injectFailure?.call('after_cloud_restore_content');
+      await _validateRestoredLedger(candidate:candidate,key:destinationKey,scope:scope,
+        ledger:verified['ledger'] as Map<String,dynamic>,root:root);
+      // Independently verify complete restored metadata and every media byte
+      // against the authenticated archive, rechecking the exact source hash.
+      final compareInput=await source.open();
+      final compareHash=Sha256().newHashSink();
+      var compared=0;
+      try{
+        await MediaArchiveFixtureStore.compareV5(candidate:candidate.directory,
+          key:destinationKey,vaultId:destinationVaultId,recoveryKey:archiveKey,
+          read:(maximum)async{
+            final bytes=await compareInput.read(maximum);
+            compared+=bytes.length;
+            if(compared>maxArchiveBytes)throw const ArchiveRejected();
+            compareHash.add(bytes);return bytes;
+          });
+      }finally{compareHash.close();await compareInput.close();}
+      final comparedDigest=(await compareHash.hash()).bytes.map((b)=>b.toRadixString(16).padLeft(2,'0')).join();
+      if(compared!=consumed||comparedDigest!=digest)throw const ArchiveRejected();
+      // Retain exact authenticated ciphertext, outside the journal database.
+      final ledgerSource=File(spool.path+'/cloud-ledger.enc');
+      if(await FileSystemEntity.type(ledgerSource.path,followLinks:false)!=FileSystemEntityType.file||
+        await ledgerSource.length()!=verified['ledgerLength'])throw const ArchiveRejected();
+      final bytes=await ledgerSource.readAsBytes();
+      try{
+        if(bytes.length!=verified['ledgerLength']||await cloudCipherDigest(bytes)!=verified['ledgerDigest']){
+          throw const ArchiveRejected();
+        }
+        final preserved=File(quarantine.path+'/cloud-ledger.enc');
+        await preserved.create(exclusive:true);
+        await preserved.writeAsBytes(bytes,flush:true);
+        final reread=await preserved.readAsBytes();
+        try{if(await cloudCipherDigest(reread)!=verified['ledgerDigest'])throw const ArchiveRejected();}
+        finally{reread.fillRange(0,reread.length,0);}
+      }finally{bytes.fillRange(0,bytes.length,0);}
+      await MediaArchiveFixtureStore.checkpointCandidate(candidate.directory,destinationKey);
+      injectFailure?.call('after_cloud_restore_ledger_verified');
+      return CloudRestoreQuarantine._(quarantine,candidate,scope,pointId,
+        consumed,digest,verified['ledgerDigest'] as String);
+    }catch(_){
+      // Only this invocation's unpublished quarantine can be cleaned up.
+      if(quarantine!=null&&await FileSystemEntity.type(quarantine.path,followLinks:false)==FileSystemEntityType.directory){
+        await quarantine.delete(recursive:true);
+      }
+      throw const ArchiveRejected();
+    }finally{archiveKey?.destroy();root.fillRange(0,root.length,0);}
+  }
+
+}
+
+ 
+/// Unpublished fixture result, NOT an activation or cloud authorization.
+/// Archive digest/length are required for later companion authentication.
+/// Reopening after process death requires fresh verification; this receipt
+/// is intentionally not a persisted readiness marker.
+class CloudRestoreQuarantine {
+  const CloudRestoreQuarantine._(this.directory,this.candidate,this.scope,this.pointId,
+    this.archiveLength,this.archiveDigest,this.ledgerDigest);
+  final Directory directory;
+  final MediaRestoreCandidate candidate;
+  final CloudNamespace scope;
+  final String pointId,archiveDigest,ledgerDigest;
+  final int archiveLength;
+  bool get cloudAuthorized=>false;
 }

@@ -388,4 +388,50 @@ void main(){
     expect((await open().readCapture(id,secret))!.digest,op.digest);
   });
 
+  test('paired restore retains history and encrypted ledger without restoring cloud queue',()async{
+    const point='dddddddddddddddddddddddddddddddd';
+    final first=await save();
+    await save(operationId:id2,version:2,body:'Second offline');
+    final spool=await Directory(root.path+'/restore-source').create();
+    final receipt=await CloudBackupFixture.exportPair(path:path,key:key,media:media,
+      scope:ns,pointId:point,recoverySecret:secret,spool:spool);
+    final destinationKey=TestVaultKey.random();
+    const destinationId='99999999999999999999999999999999';
+    final hex=destinationKey.hex;
+    final raw=Uint8List.fromList(List.generate(32,(i)=>int.parse(hex.substring(i*2,i*2+2),radix:16)));
+    final keys=await MediaVaultKeys.derive(raw,destinationId);raw.fillRange(0,raw.length,0);
+    try{
+      final result=await CloudBackupFixture.prepareRestore(spool:spool,privateParent:root,
+        destinationKey:destinationKey,destinationVaultId:destinationId,scope:ns,pointId:point,recoverySecret:secret);
+      expect(result.cloudAuthorized,false);
+      expect(result.archiveDigest,receipt['archive']['sha256']);
+      final restoredMedia=EncryptedMediaStore(root:result.candidate.mediaDirectory,keys:keys);
+      final restored=await MediaCatalogMigration.inspectFixture(path:result.candidate.databasePath,
+        key:destinationKey,media:restoredMedia,includeRetired:true);
+      expect(restored.textMetadata['entries'],(await inspect())['metadata']['entries']);
+      expect(restored.textMetadata['revisions'],(await inspect())['metadata']['revisions']);
+      expect(await File(result.directory.path+'/cloud-ledger.enc').readAsBytes(),
+        await File(spool.path+'/cloud-ledger.enc').readAsBytes());
+      await expectLater(CloudVaultPreparation.inspectFixture(path:result.candidate.databasePath,
+        key:destinationKey,media:restoredMedia,vault:ns.vaultId,epoch:1),throwsA(isA<JournalUnavailable>()));
+      expect((await open().readCapture(id,secret))!.digest,first.digest);
+    }finally{keys.destroy();destinationKey.destroy();}
+  });
+  test('restore interruption never publishes or changes source vault',()async{
+    final first=await save();
+    const point='dddddddddddddddddddddddddddddddd';
+    final spool=await Directory(root.path+'/restore-source').create();
+    await CloudBackupFixture.exportPair(path:path,key:key,media:media,
+      scope:ns,pointId:point,recoverySecret:secret,spool:spool);
+    final destinationKey=TestVaultKey.random();
+    try{
+      await expectLater(CloudBackupFixture.prepareRestore(spool:spool,privateParent:root,
+        destinationKey:destinationKey,destinationVaultId:'99999999999999999999999999999999',
+        scope:ns,pointId:point,recoverySecret:secret,
+        injectFailure:(p){if(p=='after_cloud_restore_content')throw StateError('fixture');}),throwsA(isA<ArchiveRejected>()));
+      expect((await root.list().toList()).where((f)=>f.path.contains('.navin-cloud-quarantine-')),isEmpty);
+      expect((await open().readCapture(id,secret))!.digest,first.digest);
+    }finally{destinationKey.destroy();}
+  });
+
 }
