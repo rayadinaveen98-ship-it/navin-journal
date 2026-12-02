@@ -19,6 +19,11 @@ cp "$ROOT/consumer_app/analysis_options.yaml" "$TARGET/analysis_options.yaml"
 NATIVE="$TARGET/android/app/src/main/kotlin"
 mkdir -p "$NATIVE/com/navinjournal/navin_journal_consumer" "$NATIVE/com/navinjournal/security/spike"
 cp "$ROOT/consumer_app/native/MainActivity.kt" "$NATIVE/com/navinjournal/navin_journal_consumer/"
+if [[ "${NAVIN_AUTH_QA:-0}" == "1" ]]; then
+  cp "$ROOT/consumer_app/native/auth/GoogleAccountBridge.kt" "$NATIVE/com/navinjournal/navin_journal_consumer/"
+else
+  cp "$ROOT/consumer_app/native/auth/GoogleAccountBridgeDisabled.kt" "$NATIVE/com/navinjournal/navin_journal_consumer/GoogleAccountBridge.kt"
+fi
 cp "$ROOT/spikes/key_lifecycle/android/src/main/kotlin/com/navinjournal/security/spike/AndroidKeystoreKeyProtector.kt" \
   "$NATIVE/com/navinjournal/security/spike/"
 RES="$TARGET/android/app/src/main/res"

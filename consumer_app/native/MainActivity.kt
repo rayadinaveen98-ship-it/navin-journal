@@ -41,6 +41,7 @@ class MainActivity : FlutterActivity() {
     private val protector by lazy { AndroidKeystoreKeyProtector() }
     private val executor = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
+    private var accountBridge: GoogleAccountBridge? = null
     private var keyChannel: MethodChannel? = null
     private var storageChannel: MethodChannel? = null
     private var preferencesChannel: MethodChannel? = null
@@ -794,6 +795,9 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(engine)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val messenger = engine.dartExecutor.binaryMessenger
+        accountBridge = GoogleAccountBridge(this, messenger) {
+            pendingDocument == null && pendingPrivacy == null && !streamActive() && rangePreview == null
+        }
         storageChannel = MethodChannel(messenger, "navin_journal/consumer_storage_v1")
         storageChannel?.setMethodCallHandler { call, result ->
             if (call.method == "getPrivateRoot") result.success(noBackupFilesDir.absolutePath)
@@ -956,6 +960,7 @@ class MainActivity : FlutterActivity() {
         }
     }
     override fun onDestroy() {
+        accountBridge?.close(); accountBridge = null
         keyChannel?.setMethodCallHandler(null)
         storageChannel?.setMethodCallHandler(null)
         preferencesChannel?.setMethodCallHandler(null)

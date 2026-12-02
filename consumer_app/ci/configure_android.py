@@ -1,6 +1,7 @@
 """Configure only the newly generated consumer QA Android project."""
 from pathlib import Path
 import re
+import os
 import sys
 import xml.etree.ElementTree as ET
 
@@ -25,6 +26,34 @@ tasks.configureEach {
     if (name.contains("Release", ignoreCase = true)) {
         doFirst { throw GradleException("Navin Journal consumer release is not approved") }
     }
+}
+"""
+auth_qa = os.environ.get("NAVIN_AUTH_QA", "0") == "1"
+if auth_qa:
+    fields = {
+        "nj_google_web_client": os.environ.get("NAVIN_GOOGLE_WEB_CLIENT_ID", ""),
+        "nj_firebase_app_id": os.environ.get("NAVIN_FIREBASE_APP_ID", ""),
+        "nj_firebase_project": os.environ.get("NAVIN_FIREBASE_PROJECT_ID", ""),
+        "nj_firebase_api_key": os.environ.get("NAVIN_FIREBASE_API_KEY", ""),
+    }
+    if (not re.fullmatch(r"[0-9]+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com", fields["nj_google_web_client"])
+        or not re.fullmatch(r"1:[0-9]+:android:[a-fA-F0-9]+", fields["nj_firebase_app_id"])
+        or not re.fullmatch(r"[a-z][a-z0-9-]{4,29}", fields["nj_firebase_project"])
+        or not re.fullmatch(r"AIza[A-Za-z0-9_-]{20,100}", fields["nj_firebase_api_key"])):
+        raise SystemExit("Explicit Navin Journal identity QA configuration required")
+    values = app / "src/main/res/values"
+    values.mkdir(parents=True, exist_ok=True)
+    resources = ET.Element("resources")
+    for name, value in fields.items():
+        ET.SubElement(resources, "string", {"name": name, "translatable": "false"}).text = value
+    ET.ElementTree(resources).write(values / "navin_identity_qa.xml", encoding="utf-8", xml_declaration=True)
+    s += """
+dependencies {
+    implementation("androidx.credentials:credentials:1.5.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
+    implementation(platform("com.google.firebase:firebase-bom:35.2.0"))
+    implementation("com.google.firebase:firebase-auth")
 }
 """
 gradle.write_text(s)
@@ -71,7 +100,10 @@ vector.insert(0, tile)
 foreground.write(fallback / "ic_launcher.xml", encoding="utf-8", xml_declaration=True)
 # Android's debug/profile templates may include INTERNET for Flutter tooling.
 # No network permission is added to the main manifest; no release is built.
-if root.findall("uses-permission"):
+if auth_qa:
+    ET.SubElement(root, "uses-permission", {a + "name": "android.permission.INTERNET"})
+    doc.write(manifest, encoding="utf-8", xml_declaration=True)
+if not auth_qa and root.findall("uses-permission"):
     permissions = {e.get(a+"name") for e in root.findall("uses-permission")}
     if "android.permission.INTERNET" in permissions:
         raise SystemExit("Unexpected main-manifest network permission")
