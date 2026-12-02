@@ -66,6 +66,28 @@ void main(){
     expect(await marker.exists(),isTrue);
     expect(await Directory(root.path+'/consumer-vault-v1').exists(),isFalse);
   });
+  test('explicit media QA creates schema4 and reopens without new alias',()async{
+    await vault!.close();
+    vault=MetadataConsumerVault(privateRoot:()async=>root,protector:protector,mediaQa:true);
+    expect(await vault!.inspect(),VaultPresence.absent);
+    await vault!.createFirstJournal(request);
+    expect(vault!.worker.mediaFixture,isTrue);
+    expect(await File(root.path+'/consumer-vault-v1/ready-v4').readAsString(),'4');
+    await vault!.close();
+    vault=MetadataConsumerVault(privateRoot:()async=>root,protector:protector,mediaQa:true);
+    expect(await vault!.inspect(),VaultPresence.ready);
+    expect(vault!.worker.mediaFixture,isTrue);
+    expect(protector.aliases,hasLength(1));
+  });
+  test('media QA opens existing schema3 without automatic migration',()async{
+    await vault!.createFirstJournal(request);
+    await vault!.close();
+    vault=MetadataConsumerVault(privateRoot:()async=>root,protector:protector,mediaQa:true);
+    expect(await vault!.inspect(),VaultPresence.ready);
+    expect(vault!.worker.mediaFixture,isFalse);
+    expect(await File(root.path+'/consumer-vault-v1/ready-v3').exists(),isTrue);
+    expect(await Directory(root.path+'/consumer-vault-v1/media').exists(),isFalse);
+  });
   test('second adapter cannot acquire same root',() async{
     expect(await vault!.inspect(),VaultPresence.absent);
     final second=make();

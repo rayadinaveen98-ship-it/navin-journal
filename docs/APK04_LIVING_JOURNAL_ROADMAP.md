@@ -71,3 +71,5 @@ R05-E3b-1 (2026-12-02): independent exact-byte V5 restore comparison and reserve
 R05-E3b-2 (2026-12-02): off-isolate V5 preflight, receipt-bound restore, reserved publication and separate verification worker staged; one integration test authored, not executed. Host wrapped-envelope ownership, legacy dispatch, active activation and large-media UI wiring remain next. APK03/main unchanged; no CI.
 
 R05-E3b-3 (2026-12-02): host lifetime lease, pre-authentication, durable recovery reservation and wrapped-key envelope, independent device-key reopen/compare and interrupted V5 recovery startup guard staged. One regression test authored, not run. Active publication, UI wiring and migration remain pending. Existing APK03/main unchanged.
+
+R05 active QA wiring (2026-12-02): opt-in fresh schema4 bootstrap/reopen, existing schema3 preserved, attachment import/preview/play/seek UI, V5 backup export/verify selected for schema4. Two host tests authored, not run. Fresh V5 activation, legacy dispatch, in-place migration/reconciliation and QA remain pending. No CI or release.

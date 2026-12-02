@@ -21,9 +21,11 @@ class MetadataConsumerVault implements FirstRunPort {
   MetadataConsumerVault({
     required Future<Directory> Function() privateRoot,
     required DeviceKeyProtector protector,
+    this.mediaQa=false,
   }):_privateRoot=privateRoot,_protector=protector;
 
-  factory MetadataConsumerVault.android()=>MetadataConsumerVault(
+  factory MetadataConsumerVault.android({bool mediaQa=false})=>MetadataConsumerVault(
+    mediaQa:mediaQa,
     privateRoot:() async {
       const channel=MethodChannel('navin_journal/consumer_storage_v1');
       final path=await channel.invokeMethod<String>('getPrivateRoot');
@@ -33,6 +35,7 @@ class MetadataConsumerVault implements FirstRunPort {
 
   final Future<Directory> Function() _privateRoot;
   final DeviceKeyProtector _protector;
+  final bool mediaQa;
   MetadataStorageWorker? _worker;
   RandomAccessFile? _lease;
   Directory? _root;
@@ -80,6 +83,7 @@ class MetadataConsumerVault implements FirstRunPort {
   File _eraseMarker(Directory root)=>File(root.path+'/consumer-metadata-erase-v3');
   File _reservation(Directory root)=>File(root.path+'/consumer-metadata-creation-v3');
   File _marker(Directory dir)=>File(dir.path+'/ready-v3');
+  File _mediaMarker(Directory dir)=>File(dir.path+'/ready-v4');
   Directory _candidate(Directory root)=>Directory(root.path+'/consumer-metadata-restore-candidate-v3');
   File _restoreReservation(Directory root)=>File(root.path+'/consumer-metadata-restore-reservation-v3');
   Future<bool> _restorePending(Directory root) async=>!await _absent(_candidate(root).path)||!await _absent(_restoreReservation(root).path);
@@ -104,6 +108,25 @@ class MetadataConsumerVault implements FirstRunPort {
 
   Future<bool> _validLayout(Directory dir) async{
     if(await _type(dir.path)!=FileSystemEntityType.directory)return false;
+    if(!await _absent(_mediaMarker(dir).path)){
+      if(!mediaQa||await _type(_mediaMarker(dir).path)!=FileSystemEntityType.file||
+        await _mediaMarker(dir).length()!=1||await _mediaMarker(dir).readAsString()!='4'||
+        await _type(_db(dir))!=FileSystemEntityType.file||
+        await _type(dir.path+'/envelope.json')!=FileSystemEntityType.file||
+        await _type(dir.path+'/media')!=FileSystemEntityType.directory)return false;
+      const files={'ready-v4','journal.sqlite3','journal.sqlite3-wal','journal.sqlite3-shm','envelope.json'};
+      await for(final child in dir.list(followLinks:false)){
+        final name=child.path.split(Platform.pathSeparator).last;
+        if(name=='media'){if(await _type(child.path)!=FileSystemEntityType.directory)return false;}
+        else if(!files.contains(name)||await _type(child.path)!=FileSystemEntityType.file)return false;
+      }
+      await for(final child in Directory(dir.path+'/media').list(followLinks:false)){
+        final name=child.path.split(Platform.pathSeparator).last;
+        if(!RegExp(r'^(?:[0-9a-f]{32}|\.stage-[0-9a-f]{32}-[0-9a-f]{32})\.njm$').hasMatch(name)||
+          await _type(child.path)!=FileSystemEntityType.file)return false;
+      }
+      return true;
+    }
     if(await _type(dir.path+'/vault')==FileSystemEntityType.directory){
       if(!await NativeRestorePublisher.isFictionalActivationReady(dir)||
          await _type(dir.path+'/envelope.json')!=FileSystemEntityType.file)return false;
@@ -132,13 +155,20 @@ class MetadataConsumerVault implements FirstRunPort {
     return true;
   }
 
-  Future<MetadataStorageWorker> _open(Directory dir) async{
+  Future<MetadataStorageWorker> _open(Directory dir,{bool freshMedia=false}) async{
     final restored=await _type(dir.path+'/vault')==FileSystemEntityType.directory;
     final path=_db(dir,restored:restored);
     final raw=await _keys(dir).unlock(databasePath:path);
     try{
       final key=TestVaultKey.fromBytes(raw);
-      try{return await MetadataStorageWorker.open(path,key:key);}
+      try{
+        if(mediaQa&&(freshMedia||!await _absent(_mediaMarker(dir).path))){
+          final envelope=await _keys(dir).readEnvelope();
+          return await MetadataStorageWorker.openMediaFixture(path,key:key,
+            mediaRoot:dir.path+'/media',vaultId:envelope.vaultId);
+        }
+        return await MetadataStorageWorker.open(path,key:key);
+      }
       finally{key.destroy();}
     }finally{raw.fillRange(0,raw.length,0);}
   }
@@ -182,7 +212,7 @@ class MetadataConsumerVault implements FirstRunPort {
     if(!await _absent(_eraseMarker(root).path)||_worker!=null||!await _absent(dir.path)||!await _absent(reservation.path)||
        await _legacyRecoveryPending(root)||await _restorePending(root)||await _mediaRecoveryPending(root))throw StateError('Existing or interrupted vault');
     await reservation.create(exclusive:true);
-    await reservation.writeAsString('metadata-creation-approved-v3',flush:true);
+    await reservation.writeAsString(mediaQa?'metadata-creation-approved-v4-qa':'metadata-creation-approved-v3',flush:true);
     if(!await _absent(dir.path))throw StateError('Vault already present');
     await dir.create();
     final raw=await _keys(dir).initialize(databasePath:_db(dir));
@@ -190,15 +220,20 @@ class MetadataConsumerVault implements FirstRunPort {
     try{
       final key=TestVaultKey.fromBytes(raw);
       try{
+        String? mediaRoot,vaultId;
+        if(mediaQa){
+          mediaRoot=(await Directory(dir.path+'/media').create()).path;
+          vaultId=(await _keys(dir).readEnvelope()).vaultId;
+        }
         id=await MetadataVaultBootstrap.createFresh(path:_db(dir),key:key,
           journalName:request.journalName.trim(),displayName:request.displayName.trim(),
-          cover:request.cover.name);
+          cover:request.cover.name,mediaRoot:mediaRoot,vaultId:vaultId);
       }finally{key.destroy();}
     }finally{raw.fillRange(0,raw.length,0);}
     MetadataStorageWorker? opened;
     try{
       // Bootstrap isolate has exited; unwrap again from the device envelope.
-      opened=await _open(dir);
+      opened=await _open(dir,freshMedia:mediaQa);
       final state=await _verify(opened);
       final profile=state['profile'] as Map;
       final journals=state['journals'] as List;
@@ -210,9 +245,9 @@ class MetadataConsumerVault implements FirstRunPort {
          profile['displayName']!=request.displayName.trim()||profile['defaultJournalId']!=id){
         throw StateError('Independent setup verification failed');
       }
-      final marker=_marker(dir);
+      final marker=mediaQa?_mediaMarker(dir):_marker(dir);
       await marker.create(exclusive:true);
-      await marker.writeAsString('3',flush:true);
+      await marker.writeAsString(mediaQa?'4':'3',flush:true);
       if(!await _validLayout(dir))throw StateError('Unexpected vault layout');
       _worker=opened;opened=null;
       // Reservation remains as evidence. Valid active layout takes precedence.

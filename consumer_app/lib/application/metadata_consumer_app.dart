@@ -12,6 +12,7 @@ import '../recovery/backup_service.dart';
 import '../recovery/backup_screen.dart';
 import '../recovery/fresh_restore_screen.dart';
 import '../recovery/metadata_backup_service.dart';
+import '../recovery/archive_spool_fixture.dart';
 import 'metadata_consumer_home.dart';
 
 /// Explicit QA-only app host. Never selected in a release build or switched
@@ -21,7 +22,7 @@ class MetadataConsumerApp extends StatefulWidget{
   @override State<MetadataConsumerApp> createState()=>_MetadataConsumerAppState();
 }
 class _MetadataConsumerAppState extends State<MetadataConsumerApp>{
-  late final _vault=MetadataConsumerVault.android();
+  late final _vault=MetadataConsumerVault.android(mediaQa:const bool.fromEnvironment('NAVIN_MEDIA_QA'));
   late final _controller=FirstRunController(_vault);
   final _preferences=PreferencesController(AndroidPreferencesPort());
   final _privacy=StartupPrivacy(AndroidPrivacyPort());
@@ -106,5 +107,7 @@ class _MetadataConsumerAppState extends State<MetadataConsumerApp>{
         restorePage:(_)=>FreshRestoreScreen(restore:_vault.restoreFresh,documents:AndroidBackupDocuments()),
         home:(context)=>MetadataConsumerHome(worker:_vault.worker,preferences:_preferences,openPrivacy:_openPrivacy,
           openBackup:(ctx) async {await Navigator.push(ctx,MaterialPageRoute(builder:(_)=>BackupScreen(
-            service:MetadataBackupService(_vault.worker,AndroidBackupDocuments()))));})))));
+            service:_vault.worker.mediaFixture?MediaQaBackupService(_vault.worker,
+              ArchiveSpoolFixture(privateRoot:AndroidBackupDocuments().privateRoot),AndroidBackupDocuments()):
+              MetadataBackupService(_vault.worker,AndroidBackupDocuments()))));})))));
 }

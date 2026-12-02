@@ -61,13 +61,13 @@ class _MetadataPageReaderState extends State<MetadataPageReader>{
     try{await importSavedMedia(widget.worker,widget.entryId,entry['version'] as int,photo);}
     catch(_){if(mounted)setState(()=>_notice=widget.worker.requiresReopen?
       'Attachment not confirmed. Reopen and check the page before trying again.':
-      'Could not import this file. Check format, 2 MiB limit and available journal space.');}
+      'Could not import this file. Check format, ${widget.worker.mediaFixture?50:2} MiB limit and available journal space.');}
     finally{if(mounted){setState(()=>_busy=false);if(!widget.worker.requiresReopen)_reload();}}
   }
   Future<void> _removeMedia(Map entry,Map row) async{
     if(!_enabled||!widget.writable)return;
     if(!await confirmPermanentDeletion(context,subject:'this attachment',
-      detail:'The saved attachment will be removed. Written content and revision history stay intact.'))return;
+      detail:widget.worker.mediaFixture?'The attachment will disappear from the page. Encrypted bytes are retained pending verified cleanup. Written content and history stay intact.':'The saved attachment will be removed. Written content and revision history stay intact.'))return;
     if(!mounted||!_enabled)return;
     setState((){_busy=true;_notice=null;});
     try{
@@ -80,7 +80,8 @@ class _MetadataPageReaderState extends State<MetadataPageReader>{
   Future<void> _media(Map row) async{
     if(!_enabled)return;
     setState(()=>_busy=true);
-    try{await Navigator.push(context,MaterialPageRoute(builder:(_)=>MetadataMediaView(
+    try{await Navigator.push(context,MaterialPageRoute(builder:(_)=>widget.worker.mediaFixture?MediaQaView(
+      worker:widget.worker,entryId:widget.entryId,row:row):MetadataMediaView(
       worker:widget.worker,entryId:widget.entryId,row:row)));}
     finally{if(mounted)setState(()=>_busy=false);}
   }
@@ -125,7 +126,7 @@ class _MetadataPageReaderState extends State<MetadataPageReader>{
       const SizedBox(height:28),Semantics(header:true,child:Text('Attachments',style:theme.textTheme.titleLarge?.copyWith(fontFamily:'serif'))),
       const SizedBox(height:8),
       if(widget.writable)...[
-        const Text('Import JPEG, PNG or supported audio, up to 2 MiB each. Total journal backup capacity is limited.'),
+        Text('Import JPEG, PNG or supported audio, up to ${widget.worker.mediaFixture?50:2} MiB each. Total journal backup capacity is limited.'),
         Wrap(spacing:8,children:[
           OutlinedButton.icon(onPressed:_enabled?()=>_attach(entry,true):null,icon:const Icon(Icons.photo_outlined),label:const Text('Add photo')),
           OutlinedButton.icon(onPressed:_enabled?()=>_attach(entry,false):null,icon:const Icon(Icons.audio_file_outlined),label:const Text('Add audio')),

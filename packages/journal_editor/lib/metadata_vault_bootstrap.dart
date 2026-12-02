@@ -5,6 +5,7 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 import 'package:navin_journal_core/journal_vault.dart';
+import 'package:navin_journal_core/encrypted_media_store.dart';
 import 'package:navin_journal_encrypted_spike/encrypted_journal_spike.dart';
 import 'metadata_editor_session.dart';
 
@@ -12,8 +13,9 @@ class MetadataVaultBootstrap {
   static Future<String> createFresh({
     required String path, required TestVaultKey key,
     required String journalName, required String displayName, required String cover,
+    String? mediaRoot,String? vaultId,
   }) async {
-    if (const bool.fromEnvironment('dart.vm.product')) {
+    if ((mediaRoot==null)!=(vaultId==null)||const bool.fromEnvironment('dart.vm.product')) {
       throw StateError('Metadata QA bootstrap not cleared for release');
     }
     final hex=key.hex;
@@ -46,6 +48,23 @@ class MetadataVaultBootstrap {
            presentation.length!=1 || presentation.single['cover']!=cover ||
            profile['displayName']!=displayName || profile['defaultJournalId']!=id ||
            (state['entries'] as List).isNotEmpty)throw const JournalUnavailable();
+        if(mediaRoot!=null){
+          final root=Directory(mediaRoot);
+          if(await FileSystemEntity.type(root.path,followLinks:false)!=FileSystemEntityType.directory){
+            throw const JournalUnavailable();
+          }
+          final material=Uint8List.fromList(List.generate(32,(i)=>
+            int.parse(owned.hex.substring(i*2,i*2+2),radix:16)));
+          MediaVaultKeys? keys;
+          try{
+            final derived=await MediaVaultKeys.derive(material,vaultId!);keys=derived;
+            final media=EncryptedMediaStore(root:root,keys:derived);
+            await MediaCatalogMigration.prepareFixture(path:path,key:owned,media:media);
+            final reopened=await MediaCatalogMigration.inspectFixture(path:path,key:owned,media:media);
+            if(!MetadataArchiveRestorer.equivalent(state,reopened.textMetadata)||
+              reopened.manifests.isNotEmpty)throw const JournalUnavailable();
+          }finally{material.fillRange(0,material.length,0);keys?.destroy();}
+        }
         return id;
       } finally {owned.destroy();}
     });
