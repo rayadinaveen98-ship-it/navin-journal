@@ -5,6 +5,7 @@ import {GatewayRejected,readBounded,reservedPath,MAX_PART,MAX_JSON,
   type GatewayBackend,type IdentityVerifier,type VerifiedClaims,type Scope,type Reservation,
   type parseOperation} from "./gateway_core.ts";
 import {type BackupBackend,type BackupDescriptor} from './backup_gateway.ts';
+import {type PurgePort,type Retirement,type IdentityDeletionPort,validatePurgePaths,validateRetirement} from "./purge_worker.ts";
 type Operation=Awaited<ReturnType<typeof parseOperation>>;
 type AdminAuth={verifyIdToken(token:string,checkRevoked:boolean):Promise<unknown>};
 function check(v:unknown):asserts v{if(!v)throw new GatewayRejected();}
@@ -23,7 +24,7 @@ const bucket="nj-cloud-qa";
 const pathPattern=/^v1\/[a-f0-9]{32}\/[1-9][0-9]{0,9}\/[a-f0-9]{32}\/(?:manifest|part-00[0-9]|part-01[0-2])$/;
 const backupPath=/^backup\/v1\/[a-f0-9]{32}\/[1-9][0-9]{0,9}\/[a-f0-9]{32}\/part-0(?:0[0-9]|1[0-9]|2[0-5])$/;
 type RequestFn=(input:string,init:RequestInit)=>Promise<Response>;
-export class SupabaseGatewayBackend implements GatewayBackend,BackupBackend{
+export class SupabaseGatewayBackend implements GatewayBackend,BackupBackend,PurgePort{
   private readonly origin:string;
   constructor(projectRef:string,private readonly serviceRoleJwt:string,private readonly request:RequestFn=fetch){
     // Legacy service_role JWT supported for isolated QA; new secret-key
@@ -117,4 +118,32 @@ export class SupabaseGatewayBackend implements GatewayBackend,BackupBackend{
   async backupFinalize(uid:string,p:BackupDescriptor){return this.rpc("nj_backup_finalize",this.backupArgs(uid,p));}
   async backupHistory(uid:string,s:Scope){return this.rpc("nj_backup_history",this.scope(uid,s));}
 
+  private purgeArgs(r:Retirement){validateRetirement(r);return {p_uid:r.uid,p_vault:r.vault,p_request:r.request};}
+  async drain(r:Retirement){return this.rpc("nj_retire_drain_status",this.purgeArgs(r));}
+  async inventory(r:Retirement){return this.rpc("nj_purge_inventory",this.purgeArgs(r));}
+  async remove(r:Retirement,paths:string[]){
+    const checked=validatePurgePaths(r,paths);
+    check(checked.length>0);
+    // Re-read the same server inventory before any deletion; a stale batch
+    // is rejected, retried by the worker only after fresh inventory.
+    const current=validatePurgePaths(r,await this.inventory(r));
+    check(JSON.stringify(checked)===JSON.stringify(current));
+    const response=await this.call("/storage/v1/object/"+bucket,"DELETE",
+      JSON.stringify({prefixes:checked}),{"Content-Type":"application/json"});
+    await response.body?.cancel();
+  }
+  async finishPurge(r:Retirement){return this.rpc("nj_purge_finish",this.purgeArgs(r));}
+  async lookupPurge(r:Retirement){return this.rpc("nj_purge_lookup",this.purgeArgs(r));}
+
+}
+
+type AdminLifecycle={getUser(uid:string):Promise<unknown>;revokeRefreshTokens(uid:string):Promise<void>;deleteUser(uid:string):Promise<void>};
+export class FirebaseAdminLifecycle implements IdentityDeletionPort{
+  constructor(private readonly auth:AdminLifecycle){}
+  async exists(uid:string){
+    try{await this.auth.getUser(uid);return true;}
+    catch(e){if(e&&typeof e==="object"&&"code" in e&&e.code==="auth/user-not-found")return false;throw e;}
+  }
+  async revoke(uid:string){await this.auth.revokeRefreshTokens(uid);}
+  async delete(uid:string){await this.auth.deleteUser(uid);}
 }
