@@ -1,18 +1,18 @@
 import 'package:flutter/material.dart';
 import '../design/journal_components.dart';
 import '../design/journal_theme.dart';
+import '../design/journal_editorial.dart';
 
 class _TourPage {
-  const _TourPage(this.icon, this.title, this.description);
-  final IconData icon;
-  final String title, description;
+  const _TourPage(this.chapter, this.title, this.description);
+  final String chapter, title, description;
 }
 const _pages = [
-  _TourPage(Icons.edit_note_outlined, 'A space for every thought',
+  _TourPage('THE WRITING DESK', 'A space for every thought',
     'Write about your day, capture an idea, or simply put your feelings into words. There is no right way to journal.'),
-  _TourPage(Icons.auto_stories_outlined, 'Keep what matters',
+  _TourPage('YOUR COLLECTION', 'Keep what matters',
     'Organize your stories into journals and return to the moments you want to remember.'),
-  _TourPage(Icons.lock_outline, 'Your stories, your choice',
+  _TourPage('YOUR PRIVATE SPACE', 'Your stories, your choice',
     'Start on this device without an account. A local save is not a separate backup. Keep a verified archive when recovery is available.'),
 ];
 
@@ -52,19 +52,11 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           Text('${_index + 1} of ${_pages.length}',
             style: Theme.of(context).textTheme.labelLarge?.copyWith(color: p.secondary)),
           const SizedBox(height: 24),
-          ClipRRect(borderRadius: BorderRadius.circular(24), child: ColoredBox(
-            color: p.subtle, child: SizedBox(height: 174,
-              child: Center(child: ExcludeSemantics(child: Icon(page.icon,
-                size: 76, color: p.action)))))),
+          JournalTourArt(chapter:_index),
           const SizedBox(height: 28),
           AnimatedSwitcher(duration: JournalTheme.motion(context),
-            child: Column(key: ValueKey(_index),
-              crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Semantics(header: true, child: Text(page.title,
-                  style: Theme.of(context).textTheme.headlineLarge)),
-                const SizedBox(height: 16),
-                Text(page.description, style: JournalTheme.reading(context)),
-              ])),
+            child: EditorialHeading(key:ValueKey(_index),kicker:page.chapter,
+              title:page.title,description:page.description)),
           const SizedBox(height: 32),
           JournalAction(label: _index == _pages.length - 1
             ? (widget.replay ? 'Done' : 'Make it mine') : 'Continue', onPressed: _next),

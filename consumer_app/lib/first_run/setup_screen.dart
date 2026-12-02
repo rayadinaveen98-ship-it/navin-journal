@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../design/journal_components.dart';
 import '../design/journal_theme.dart';
 import '../design/journal_cover.dart';
+import '../design/journal_editorial.dart';
 import 'first_run_controller.dart';
 
 class FirstJournalSetup extends StatefulWidget {
@@ -39,10 +40,8 @@ class _FirstJournalSetupState extends State<FirstJournalSetup> {
       icon: const Icon(Icons.arrow_back))),
       body: JournalPage(maxWidth: 520, child: Form(key: _form, child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Text('Make it yours', style: Theme.of(context).textTheme.headlineLarge),
-          const SizedBox(height: 12),
-          Text('A little personalization, or start with the defaults.',
-            style: JournalTheme.reading(context)),
+          const EditorialHeading(kicker:'THE FIRST VOLUME',title:'Make it yours',
+            description:'A little personalization, or start with the defaults.'),
           const SizedBox(height: 28),
           if (widget.allowPersonalization) ...[
           TextFormField(controller: _display, maxLength: 80,
@@ -57,13 +56,15 @@ class _FirstJournalSetupState extends State<FirstJournalSetup> {
             validator: (v) => v == null || v.trim().isEmpty ? 'Give your journal a name.' : (v.trim().runes.length > 48 ? 'Use 48 characters or fewer.' : null)),
           const SizedBox(height: 24),
           if (widget.allowPersonalization) ...[
-          Text('Journal cover', style: Theme.of(context).textTheme.titleLarge),
+          Semantics(header:true,child:Text('Journal cover', style: Theme.of(context).textTheme.titleLarge)),
           const SizedBox(height: 10),
-          Wrap(spacing: 8, runSpacing: 8, children: [
-            for (final c in JournalCover.values)
-              JournalCoverOption(cover:c.name,selected:_cover==c,
-                onTap:()=>setState(()=>_cover=c)),
-          ]),
+          ValueListenableBuilder<TextEditingValue>(valueListenable:_name,
+            builder:(context,value,_)=>Wrap(spacing:8,runSpacing:8,children:[
+              for(final c in JournalCover.values)
+                JournalCoverOption(cover:c.name,selected:_cover==c,
+                  previewName:value.text.trim().isEmpty?'Journal':value.text.trim(),
+                  onTap:()=>setState(()=>_cover=c)),
+            ])),
           const SizedBox(height: 24),
           if (widget.allowAppearance) ...[
           Text('Appearance', style: Theme.of(context).textTheme.titleLarge),

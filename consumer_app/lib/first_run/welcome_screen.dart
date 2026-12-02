@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../design/folded_page.dart';
 import '../design/journal_components.dart';
 import '../design/journal_theme.dart';
+import '../design/journal_editorial.dart';
 
 /// First-run presentation. Render only after the application has confirmed
 /// that no existing vault needs unlocking/recovery. Never creates a vault.
@@ -17,17 +18,18 @@ class WelcomeScreen extends StatelessWidget {
     final p = JournalPalette.of(context);
     return Scaffold(body: JournalPage(maxWidth: 440, child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        const SizedBox(height: 36),
-        Align(alignment: Alignment.centerLeft,
-          child: FoldedPage(size: 76, animate: animateMark)),
-        const SizedBox(height: 32),
-        Text('Navin Journal', style: Theme.of(context).textTheme.labelLarge?.copyWith(color: p.action)),
-        const SizedBox(height: 12),
-        Text('A life worth\nremembering.', style: Theme.of(context).textTheme.headlineLarge),
         const SizedBox(height: 16),
-        Text('A quiet place for your thoughts, your memories and the moments that matter.',
-          style: JournalTheme.reading(context)),
-        const SizedBox(height: 40),
+        BoundPaper(child: Column(crossAxisAlignment: CrossAxisAlignment.start,children:[
+          Align(alignment: Alignment.center,child:FoldedPage(size:76,animate:animateMark)),
+          const SizedBox(height:24),
+          const EditorialHeading(kicker:'NAVIN JOURNAL',title:'Your life, quietly unfolding.',
+            description:'A quiet place for your thoughts, your memories and the moments that matter.'),
+          const SizedBox(height:24),
+          Divider(color:p.stroke),
+          Text('A life worth remembering.',style:JournalTheme.reading(context,size:16)
+            .copyWith(color:p.secondary,fontStyle:FontStyle.italic)),
+        ])),
+        const SizedBox(height: 28),
         JournalAction(label: 'Start my journal', onPressed: onStartLocally),
         const SizedBox(height: 12),
         Text('No account required.', textAlign: TextAlign.center,
