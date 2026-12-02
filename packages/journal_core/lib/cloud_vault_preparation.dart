@@ -1,0 +1,152 @@
+part of 'journal_vault.dart';
+
+/// R07-D3b1: isolated schema-5 QA vault preparation, never a live migration.
+/// Same database as actual journal records, but deliberately frozen until
+/// typed mutation, atomic local capture and archive compatibility are ready.
+/// Caller owns exclusive vault lease; no real account enrollment implied.
+class CloudVaultPreparation {
+  static const version=5;
+  static const _ddl=[
+    'CREATE TABLE cloud_identity (singleton INTEGER PRIMARY KEY CHECK(singleton=1), vault TEXT NOT NULL, epoch INTEGER NOT NULL CHECK(epoch>=1)) STRICT',
+    'CREATE TABLE cloud_checkpoint (singleton INTEGER PRIMARY KEY CHECK(singleton=1), cursor INTEGER NOT NULL CHECK(cursor BETWEEN 0 AND 4096), head INTEGER NOT NULL CHECK(head BETWEEN cursor AND 4096)) STRICT',
+    'CREATE TABLE cloud_entry_map (target_id TEXT PRIMARY KEY NOT NULL CHECK(length(target_id)=32), entry_id TEXT NOT NULL UNIQUE REFERENCES entries(id) ON DELETE RESTRICT, local_version INTEGER NOT NULL CHECK(local_version>=1), remote_revision INTEGER NOT NULL CHECK(remote_revision>=0)) STRICT',
+    'CREATE TABLE cloud_inbox_receipt (sequence INTEGER PRIMARY KEY CHECK(sequence BETWEEN 1 AND 4096), head INTEGER NOT NULL CHECK(head BETWEEN sequence AND 4096), operation_id TEXT NOT NULL UNIQUE, digest TEXT NOT NULL, target_id TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision>=1), wire TEXT NOT NULL) STRICT',
+    'CREATE TABLE cloud_inbox_blocked (singleton INTEGER PRIMARY KEY CHECK(singleton=1), sequence INTEGER NOT NULL, head INTEGER NOT NULL, operation_id TEXT NOT NULL, digest TEXT NOT NULL, wire TEXT NOT NULL) STRICT',
+  ];
+  static const _names=['cloud_identity','cloud_checkpoint','cloud_entry_map','cloud_inbox_receipt','cloud_inbox_blocked'];
+  static bool _id(String value)=>value.length==32&&RegExp(r'^[a-f0-9]{32}$').hasMatch(value);
+  static void _freezeOne(Database db,String table,String op){
+    db.execute('CREATE TRIGGER cloud_freeze_'+table+'_'+op.toLowerCase()+
+      ' BEFORE '+op+' ON '+table+
+      " BEGIN SELECT RAISE(ABORT, 'Cloud vault is prepared only'); END");
+  }
+  static void _create(Database db){
+    for(final sql in _ddl){db.execute(sql);}
+    for(final table in _names){
+      for(final op in ['INSERT','UPDATE','DELETE']){_freezeOne(db,table,op);}
+    }
+  }
+  static void _initial(Database db,String vault,int epoch,Map<String,String> targets){
+    const tables=['cloud_identity','cloud_checkpoint','cloud_entry_map'];
+    for(final table in tables){db.execute('DROP TRIGGER cloud_freeze_'+table+'_insert');}
+    db.execute('INSERT INTO cloud_identity VALUES(1,?,?)',[vault,epoch]);
+    db.execute('INSERT INTO cloud_checkpoint VALUES(1,0,0)');
+    for(final pair in targets.entries){
+      final rows=db.select('SELECT version,journal_id,deleted_at_ms FROM entries WHERE id=?',[pair.value]);
+      if(rows.length!=1||rows.single['deleted_at_ms']!=null)throw const JournalUnavailable();
+      MetadataFixtureStore._writable(db,rows.single['journal_id'] as String);
+      db.execute('INSERT INTO cloud_entry_map VALUES(?,?,?,0)',
+        [pair.key,pair.value,rows.single['version']]);
+    }
+    for(final table in tables){_freezeOne(db,table,'INSERT');}
+  }
+  static void _verify(Database db,String vault,int epoch){
+    if(db.userVersion!=version)throw const JournalUnavailable();
+    final reference=sqlite3.openInMemory();
+    try{
+      JournalVault._(reference,null)._initialize();
+      MetadataMigration._tables(reference);MetadataMigration._freeze(reference);
+      MediaCatalogMigration._create(reference);MediaCatalogMigration._freeze(reference);
+      _create(reference);
+      if(MetadataMigration._schema(db)!=MetadataMigration._schema(reference)){
+        throw const JournalUnavailable();
+      }
+    }finally{reference.close();}
+    final identity=db.select('SELECT * FROM cloud_identity');
+    final marker=db.select('SELECT marker FROM vault_identity');
+    final checkpoint=db.select('SELECT * FROM cloud_checkpoint');
+    if(identity.length!=1||identity.single['singleton']!=1||
+      identity.single['vault']!=vault||identity.single['epoch']!=epoch||
+      marker.length!=1||marker.single['marker']!=JournalVault.identity||
+      checkpoint.length!=1||checkpoint.single['singleton']!=1||
+      db.select('PRAGMA integrity_check').single.columnAt(0)!='ok'||
+      db.select('PRAGMA foreign_key_check').isNotEmpty||
+      db.select('SELECT id FROM attachments LIMIT 1').isNotEmpty){
+      throw const JournalUnavailable();
+    }
+    // Only an untouched bootstrap is allowed at this substage. Later
+    // typed transaction support must explicitly replace this gate.
+    if(checkpoint.single['cursor']!=0||checkpoint.single['head']!=0||
+      db.select('SELECT sequence FROM cloud_inbox_receipt LIMIT 1').isNotEmpty||
+      db.select('SELECT sequence FROM cloud_inbox_blocked LIMIT 1').isNotEmpty){
+      throw const JournalUnavailable();
+    }
+    final count=db.select('SELECT COUNT(*) AS n FROM cloud_entry_map').single['n'] as int;
+    if(count<1||count>ProductSnapshotCodec.maxEntries)throw const JournalUnavailable();
+    final mappings=db.select('SELECT * FROM cloud_entry_map');
+    // No routing ID may equal ANY local entry ID, mapped or unmapped.
+    for(final row in mappings){
+      final target=row['target_id'] as String,entryId=row['entry_id'] as String;
+      if(!_id(target)||!_id(entryId)||row['remote_revision']!=0||
+        db.select('SELECT id FROM entries WHERE id=?',[target]).isNotEmpty){
+        throw const JournalUnavailable();
+      }
+      final entry=db.select('SELECT version,journal_id,deleted_at_ms FROM entries WHERE id=?',[entryId]);
+      if(entry.length!=1||entry.single['version']!=row['local_version']||
+        entry.single['deleted_at_ms']!=null)throw const JournalUnavailable();
+      MetadataFixtureStore._writable(db,entry.single['journal_id'] as String);
+    }
+  }
+
+  /// Closed, disposable schema-4 input only. Every target is explicitly
+  /// supplied, independently generated and initially remote revision zero.
+  /// Real remote bootstrap, account binding and local capture are pending.
+  static Future<void> prepareFixture({required String path,required TestVaultKey key,
+    required EncryptedMediaStore media,required String vault,required int epoch,
+    required Map<String,String> targets,void Function(String)? injectFailure})async{
+    final frozen=Map<String,String>.of(targets);
+    if(!_id(vault)||epoch<1||epoch>0x7fffffff||frozen.isEmpty||
+      frozen.length>ProductSnapshotCodec.maxEntries||
+      frozen.values.toSet().length!=frozen.length||
+      frozen.entries.any((p)=>!_id(p.key)||!_id(p.value)||frozen.containsKey(p.value))){
+      throw const JournalUnavailable();
+    }
+    final db=MetadataMigration._open(path,key,readOnly:false);
+    try{
+      db.execute('PRAGMA temp_store = MEMORY');
+      db.execute('BEGIN IMMEDIATE');
+      try{
+        MediaCatalogMigration._verifySchema(db);
+        final stamp=DateTime.now().toUtc().toIso8601String();
+        final before=MediaCatalogMigration._metadata(db,stamp);
+        await MediaCatalogMigration._validateMetadata(before);
+        final mediaBefore=await MediaCatalogMigration._records(db,media,verifyFiles:true,includeRetired:true);
+        _create(db);_initial(db,vault,epoch,frozen);
+        injectFailure?.call('after_cloud_ledger_preparation');
+        db.userVersion=version;
+        _verify(db,vault,epoch);
+        final after=MediaCatalogMigration._metadata(db,stamp);
+        final mediaAfter=await MediaCatalogMigration._records(db,media,verifyFiles:true,includeRetired:true);
+        if(jsonEncode(before)!=jsonEncode(after)||jsonEncode(mediaBefore)!=jsonEncode(mediaAfter)){
+          throw const JournalUnavailable();
+        }
+        await MediaCatalogMigration._validateMetadata(after);
+        injectFailure?.call('before_cloud_prepare_commit');
+        db.execute('COMMIT');
+      }catch(_){try{db.execute('ROLLBACK');}catch(_){}rethrow;}
+      injectFailure?.call('after_cloud_prepare_commit');
+    }finally{db.close();}
+  }
+
+  /// Independent read-only inspection, NOT a portable backup or a live
+  /// writer. Schema 5 is intentionally rejected by all current app readers.
+  static Future<Map<String,dynamic>> inspectFixture({required String path,
+    required TestVaultKey key,required EncryptedMediaStore media,
+    required String vault,required int epoch})async{
+    final db=MetadataMigration._open(path,key,readOnly:true);
+    try{
+      db.execute('PRAGMA temp_store = MEMORY');
+      db.execute('BEGIN');
+      _verify(db,vault,epoch);
+      final metadata=MediaCatalogMigration._metadata(db,DateTime.now().toUtc().toIso8601String());
+      await MediaCatalogMigration._validateMetadata(metadata);
+      final records=await MediaCatalogMigration._records(db,media,verifyFiles:true,includeRetired:true);
+      final result=<String,dynamic>{
+        'metadata':metadata,'media':records,
+        'mappings':db.select('SELECT * FROM cloud_entry_map ORDER BY target_id').map((r)=>Map<String,Object?>.from(r)).toList(),
+        'checkpoint':Map<String,Object?>.from(db.select('SELECT cursor,head FROM cloud_checkpoint').single),
+      };
+      db.execute('COMMIT');return result;
+    }finally{db.close();}
+  }
+}

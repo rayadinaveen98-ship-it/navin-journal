@@ -38,6 +38,7 @@ part 'metadata_fixture_store.dart';
 part 'metadata_archive_store.dart';
 part 'media_catalog_migration.dart';
 part 'media_archive_fixture_store.dart';
+part 'cloud_vault_preparation.dart';
 
 class JournalConflict implements Exception {
   const JournalConflict();
