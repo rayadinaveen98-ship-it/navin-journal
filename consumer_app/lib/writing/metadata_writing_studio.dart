@@ -5,6 +5,7 @@ import 'package:navin_journal_editor/metadata_editor_session.dart';
 import 'package:navin_journal_editor/metadata_storage_worker.dart';
 import '../design/journal_theme.dart';
 import '../design/journal_components.dart';
+import '../design/journal_page_detail.dart';
 import 'rich_body_controller.dart';
 import 'text_structure.dart';
 import 'metadata_conflict_review.dart';
@@ -200,14 +201,16 @@ class _MetadataWritingStudioState extends State<MetadataWritingStudio> with Widg
     if(_session.requiresReconciliation)return 'Save unconfirmed · recovery required';
     return _session.indicator.accessibleLabel;
   }
-  Widget _toolbar()=>Semantics(container:true,label:'Writing tools',child:Wrap(spacing:0,runSpacing:0,children:[
+  Widget _toolbar()=>Semantics(container:true,label:'Writing tools',child:DecoratedBox(
+    decoration:BoxDecoration(color:JournalPalette.of(context).subtle,borderRadius:BorderRadius.circular(12)),
+    child:Padding(padding:const EdgeInsets.symmetric(horizontal:4,vertical:2),child:Wrap(spacing:0,runSpacing:0,children:[
     IconButton(tooltip:'Undo page edit',onPressed:_tools&&_undo.isNotEmpty?()=>_history(false):null,icon:const Icon(Icons.undo)),
     IconButton(tooltip:'Redo page edit',onPressed:_tools&&_redo.isNotEmpty?()=>_history(true):null,icon:const Icon(Icons.redo)),
     for(final item in [('bold',Icons.format_bold),('italic',Icons.format_italic),('heading',Icons.title),('quote',Icons.format_quote)])
       IconButton(tooltip:switch(item.$1){'bold'=>'Bold selected text','italic'=>'Italic selected text','heading'=>'Heading for selected line',_=>'Quote selected line'},onPressed:_tools?()=>_format(item.$1):null,icon:Icon(item.$2)),
     IconButton(tooltip:'Bullet list',onPressed:_tools?()=>_list(TextStructure.bullet):null,icon:const Icon(Icons.format_list_bulleted)),
     IconButton(tooltip:'Numbered list',onPressed:_tools?()=>_list(TextStructure.numbered):null,icon:const Icon(Icons.format_list_numbered)),
-  ]));
+  ]))));
   @override Widget build(BuildContext context){
     final p=JournalPalette.of(context),theme=Theme.of(context);
     final canAnnotate=_tools&&_hasText;
@@ -217,7 +220,8 @@ class _MetadataWritingStudioState extends State<MetadataWritingStudio> with Widg
       child:Scaffold(backgroundColor:p.paper,
         appBar:AppBar(backgroundColor:p.paper,leading:IconButton(tooltip:'Close and save',icon:const Icon(Icons.close),
           onPressed:_editable?()=>unawaited(_save(close:true)):null),
-          title:Text(widget.journalName,overflow:TextOverflow.ellipsis),actions:[
+          title:Text(widget.journalName,overflow:TextOverflow.ellipsis,
+            style:theme.textTheme.titleLarge?.copyWith(fontFamily:'serif')),actions:[
             IconButton(tooltip:_quiet?'Show tools':'Focus mode',onPressed:_editable?()=>setState(()=>_quiet=!_quiet):null,
               icon:Icon(_quiet?Icons.fullscreen_exit:Icons.fullscreen)),
             TextButton(onPressed:_editable?()=>unawaited(_save()):null,child:const Text('Save')),
@@ -226,34 +230,40 @@ class _MetadataWritingStudioState extends State<MetadataWritingStudio> with Widg
           Expanded(child:SingleChildScrollView(padding:const EdgeInsets.fromLTRB(24,12,24,32),
             child:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:JournalTheme.pageWidth),
               child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-          Padding(padding:const EdgeInsets.symmetric(horizontal:20,vertical:8),
-            child:Semantics(liveRegion:true,child:Text(_status(),style:TextStyle(color:_invalid||_session.requiresReconciliation||_session.hasConflict?p.error:p.secondary)))),
+                PageImprint(label:_date==null?'YOUR PAGE':MaterialLocalizations.of(context).formatFullDate(
+                  DateTime.fromMillisecondsSinceEpoch(_date!)),favorite:_favorite),
+                const SizedBox(height:12),
+                PageSaveSeal(indicator:_session.indicator,label:_status(),
+                  blocked:_invalid||_session.requiresReconciliation||_session.hasConflict,composing:_ime),
           if(_session.hasConflict&&!_session.requiresReconciliation)
             Padding(padding:const EdgeInsets.symmetric(horizontal:20),child:JournalAction(label:'Review conflicting changes',
               onPressed:_saving||_reviewing||_ime||_invalid?null:_reviewConflict)),
           if(_session.copyAttempted&&_session.requiresReconciliation)
             const Padding(padding:EdgeInsets.symmetric(horizontal:20),child:Text('Copy not confirmed. Keep this draft open; automatic retry is disabled.')),
           if(_error!=null)Padding(padding:const EdgeInsets.symmetric(horizontal:20),child:Text(_error!,style:TextStyle(color:p.error))),
-                const SizedBox(height:8),
+                const SizedBox(height:22),
                 TextField(key:const ValueKey('metadata-title'),controller:_title,readOnly:!_editable,
                   style:theme.textTheme.headlineLarge,textInputAction:TextInputAction.next,onSubmitted:(_)=>_focus.requestFocus(),
                   decoration:decoration.copyWith(hintText:'Title (optional)',labelText:'Page title (optional)',floatingLabelBehavior:FloatingLabelBehavior.always)),
-                if(!_quiet)...[const SizedBox(height:8),_toolbar(),const Divider(),const SizedBox(height:8)],
+                if(!_quiet)...[const SizedBox(height:16),_toolbar(),const SizedBox(height:20)]
+                else const SizedBox(height:20),
                 TextField(key:const ValueKey('metadata-body'),controller:_body,focusNode:_focus,
                   readOnly:!_editable,autofocus:!_hasText,maxLines:null,minLines:8,
                   keyboardType:TextInputType.multiline,style:JournalTheme.reading(context),
                   decoration:decoration.copyWith(hintText:'What is on your mind?',labelText:'Journal entry',floatingLabelBehavior:FloatingLabelBehavior.always)),
-                Text('Words: '+_body.text.trim().split(RegExp(r'\s+')).where((w)=>w.isNotEmpty).length.toString(),
-                  style:theme.textTheme.bodySmall?.copyWith(color:p.secondary)),
+                const SizedBox(height:12),
+                Align(alignment:Alignment.centerRight,child:Text('Words: '+_body.text.trim().split(RegExp(r'\s+')).where((w)=>w.isNotEmpty).length.toString(),
+                  style:theme.textTheme.bodySmall?.copyWith(color:p.secondary))),
                 if(!_quiet)...[
-                  const SizedBox(height:24),const Divider(),const SizedBox(height:12),
-                  Text('How did you feel?',style:theme.textTheme.titleLarge),
+                  const SizedBox(height:32),const Divider(),const SizedBox(height:16),
+                  const PageImprint(label:'MARGINAL NOTES'),const SizedBox(height:16),
+                  Semantics(header:true,child:Text('How did you feel?',style:theme.textTheme.titleLarge?.copyWith(fontFamily:'serif'))),
                   const SizedBox(height:8),
                   Wrap(spacing:8,runSpacing:6,children:[
                     for(final mood in _moods)ChoiceChip(label:Text(mood),selected:_mood==mood,
                       onSelected:canAnnotate?(selected){_mood=selected?mood:null;_changed();}:null),
                   ]),
-                  const SizedBox(height:20),Text('Tags',style:theme.textTheme.titleLarge),
+                  const SizedBox(height:20),Semantics(header:true,child:Text('Tags',style:theme.textTheme.titleLarge?.copyWith(fontFamily:'serif'))),
                   Wrap(spacing:8,runSpacing:6,children:[
                     for(final tag in _tags)InputChip(label:Text(tag),onDeleted:canAnnotate?(){_tags=_tags.where((t)=>t!=tag).toList();_changed();}:null),
                     ActionChip(label:const Text('Add tag'),avatar:const Icon(Icons.add),onPressed:canAnnotate&&_tags.length<20?_addTag:null),

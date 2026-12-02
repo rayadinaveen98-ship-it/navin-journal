@@ -3,6 +3,7 @@ import 'package:navin_journal_editor/metadata_editor_session.dart';
 import 'package:navin_journal_editor/metadata_storage_worker.dart';
 import '../design/journal_components.dart';
 import '../design/journal_theme.dart';
+import '../design/journal_editorial.dart';
 import 'rich_body_controller.dart';
 
 class MetadataConflictReviewScreen extends StatefulWidget {
@@ -43,7 +44,7 @@ class _MetadataConflictReviewScreenState extends State<MetadataConflictReviewScr
     late final TextSpan span;
     try{span=rich.buildTextSpan(context:context,style:JournalTheme.reading(context),withComposing:false);}
     finally{rich.dispose();}
-    return JournalSurface(child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+    return BoundPaper(child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
       Semantics(header:true,child:Text(label,style:Theme.of(context).textTheme.titleLarge)),
       const SizedBox(height:12),
       if(draft.content.title.isNotEmpty)Text(draft.content.title,style:Theme.of(context).textTheme.titleLarge),
@@ -67,8 +68,8 @@ class _MetadataConflictReviewScreenState extends State<MetadataConflictReviewScr
         actionLabel:'Check again',onAction:widget.session.requiresReconciliation?null:()=>setState(()=>_saved=widget.session.readConflict()));
       final saved=s.data!,local=widget.session.draft;
       return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-        Text('Keep both versions',style:Theme.of(context).textTheme.headlineLarge),
-        const SizedBox(height:12),const Text('A newer saved page exists. Keep your draft as a separate page without replacing the original.'),
+        const EditorialHeading(kicker:'REVIEW YOUR PAGE',title:'Keep both versions',
+          description:'A newer saved page exists. Keep your draft as a separate page without replacing the original.'),
         const SizedBox(height:20),
         LayoutBuilder(builder:(_,constraints){
           final original=_panel('Saved page · version '+saved.version.toString(),saved.draft);

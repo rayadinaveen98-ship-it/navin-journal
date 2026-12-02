@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:navin_journal_editor/metadata_storage_worker.dart';
 import '../design/journal_components.dart';
 import '../design/journal_theme.dart';
+import '../design/journal_page_detail.dart';
+import '../design/journal_editorial.dart';
 import '../writing/metadata_writing_studio.dart';
 import '../writing/rich_body_controller.dart';
 import 'journal_library.dart' show confirmJournalAction;
@@ -35,10 +37,11 @@ class _MetadataPageReaderState extends State<MetadataPageReader>{
       appBar:AppBar(title:const Text('Version history')),body:JournalPage(child:Column(
         crossAxisAlignment:CrossAxisAlignment.stretch,children:[
           if(history.isEmpty)const Text('No previous versions yet.'),
-          for(final row in history)Padding(padding:const EdgeInsets.only(bottom:12),child:JournalSurface(child:Column(
+          for(final row in history)Padding(padding:const EdgeInsets.only(bottom:12),child:BoundPaper(child:Column(
             crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-              Text('Version '+row['version'].toString(),style:Theme.of(context).textTheme.titleLarge),
-              Text(row['title'] as String),
+              PageImprint(label:'Version '+row['version'].toString()),const SizedBox(height:12),
+              Text(row['title'] as String,style:Theme.of(context).textTheme.titleLarge?.copyWith(fontFamily:'serif')),
+              const SizedBox(height:12),
               MetadataReadBody(body:row['body'] as String,spans:_spans(state,row['version'] as int)),
               if(widget.writable)TextButton(onPressed:()=>Navigator.pop(routeContext,row['version'] as int),child:const Text('Restore this version')),
             ]))),
@@ -104,20 +107,22 @@ class _MetadataPageReaderState extends State<MetadataPageReader>{
   });
   Widget _page(Map<String,dynamic> state,Map entry){
     final a=_annotation(state,entry['version'] as int);
+    final theme=Theme.of(context),p=JournalPalette.of(context);
     return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
       if(_notice!=null)Text(_notice!,style:TextStyle(color:JournalPalette.of(context).error)),
-      Text(MaterialLocalizations.of(context).formatFullDate(DateTime.fromMillisecondsSinceEpoch(
-        (entry['eventAtMs']??entry['createdAtMs']) as int))),
-      const SizedBox(height:16),if((entry['title'] as String).isNotEmpty)
-        Text(entry['title'] as String,style:Theme.of(context).textTheme.headlineLarge),
-      const SizedBox(height:16),
+      PageImprint(label:MaterialLocalizations.of(context).formatFullDate(DateTime.fromMillisecondsSinceEpoch(
+        (entry['eventAtMs']??entry['createdAtMs']) as int)),favorite:a?['favorite']==true),
+      const SizedBox(height:24),if((entry['title'] as String).isNotEmpty)
+        Semantics(header:true,child:Text(entry['title'] as String,style:theme.textTheme.headlineLarge)),
+      const SizedBox(height:20),
       MetadataReadBody(body:entry['body'] as String,spans:_spans(state,entry['version'] as int)),
-      const SizedBox(height:20),Wrap(spacing:8,runSpacing:8,children:[
+      const SizedBox(height:28),Divider(color:p.stroke),const SizedBox(height:12),
+      Wrap(spacing:8,runSpacing:8,children:[
         if(a?['favorite']==true)const Chip(avatar:Icon(Icons.star_outline),label:Text('Favorite')),
         if(a?['mood']!=null)Chip(label:Text(a!['mood'] as String)),
         for(final tag in a?['tags'] as List? ?? const [])Chip(label:Text(tag as String)),
       ]),
-      const SizedBox(height:24),Text('Attachments',style:Theme.of(context).textTheme.titleLarge),
+      const SizedBox(height:28),Semantics(header:true,child:Text('Attachments',style:theme.textTheme.titleLarge?.copyWith(fontFamily:'serif'))),
       const SizedBox(height:8),
       if(widget.writable)...[
         const Text('Import JPEG, PNG or supported audio, up to 2 MiB each. Total journal backup capacity is limited.'),
