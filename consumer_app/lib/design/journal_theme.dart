@@ -82,6 +82,9 @@ class JournalReadingStyle extends ThemeExtension<JournalReadingStyle> {
 /// Font assets require a licensed, bundled set before final visual signoff.
 /// Until then Android's platform serif and sans fallback are used offline.
 abstract final class JournalTheme {
+  // Decorative card strokes stay subtle; actionable boundaries need contrast.
+  static Color controlOutline(Brightness brightness) => brightness == Brightness.dark
+      ? const Color(0xFF7C8886) : const Color(0xFF85877B);
   static const double touchTarget = 48;
   static const double pageWidth = 720;
   static const double compactBreakpoint = 600;
@@ -100,7 +103,7 @@ abstract final class JournalTheme {
         primary: p.action, onPrimary: p.onAction,
         secondary: p.secondary, onSecondary: p.canvas,
         surface: p.paper, onSurface: p.ink,
-        onSurfaceVariant: p.secondary, outline: p.stroke,
+        onSurfaceVariant: p.secondary, outline: controlOutline(brightness),
         error: p.error, onError: p.canvas,
       ),
       scaffoldBackgroundColor: p.canvas,
@@ -131,7 +134,7 @@ abstract final class JournalTheme {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       )),
       outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(
-        foregroundColor: p.action, side: BorderSide(color: p.stroke),
+        foregroundColor: p.action, side: BorderSide(color: controlOutline(brightness)),
         minimumSize: const Size(48, touchTarget),
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -140,12 +143,15 @@ abstract final class JournalTheme {
         filled: true, fillColor: p.paper, labelStyle: TextStyle(color: p.secondary),
         contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
         border: OutlineInputBorder(borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(color: p.stroke)),
+          borderSide: BorderSide(color: controlOutline(brightness))),
         enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(color: p.stroke)),
+          borderSide: BorderSide(color: controlOutline(brightness))),
         focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12),
           borderSide: BorderSide(color: p.action, width: 2)),
       ),
+      iconButtonTheme: IconButtonThemeData(style: IconButton.styleFrom(
+        minimumSize: const Size(touchTarget, touchTarget),
+        tapTargetSize: MaterialTapTargetSize.padded)),
       dividerTheme: DividerThemeData(color: p.stroke, thickness: 1),
     );
   }

@@ -59,6 +59,7 @@ class _CompactNavigation extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = JournalPalette.of(context);
     final large = MediaQuery.textScalerOf(context).scale(12) > 18;
+    final narrow = MediaQuery.sizeOf(context).width < 340;
     return DecoratedBox(
       decoration: BoxDecoration(color: p.paper,
         border: Border(top: BorderSide(color: p.stroke))),
@@ -66,7 +67,7 @@ class _CompactNavigation extends StatelessWidget {
         for (final item in available)
           Expanded(child: _DestinationButton(item: item,
             selected: item == selected, onTap: () => onSelected(item),
-            vertical: true, showLabel: !large)),
+            vertical: true, showLabel: !large && !narrow)),
       ]),
     );
   }
@@ -116,14 +117,15 @@ class _DestinationButton extends StatelessWidget {
     final color = selected ? p.action : p.secondary;
     final icon = Icon(selected ? item.selectedIcon : item.icon, color: color, size: 23);
     final label = Text(item.label, textAlign: vertical ? TextAlign.center : TextAlign.start,
+      maxLines: 2, overflow: TextOverflow.ellipsis,
       style: TextStyle(fontSize: 12, fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
         color: color));
     return Semantics(button: true, selected: selected, label: item.label,
       onTap: onTap, child: ExcludeSemantics(child: Tooltip(message: item.label,
-        child: Material(color: selected ? p.subtle : Colors.transparent,
+        child: Material(color: selected ? p.paper : Colors.transparent,
           borderRadius: BorderRadius.circular(12),
           child: InkWell(borderRadius: BorderRadius.circular(12), onTap: onTap,
-            child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 48),
+            child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
               child: Padding(padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
                 child: vertical ? Column(mainAxisSize: MainAxisSize.min, children: [
                   icon, if (showLabel) ...[const SizedBox(height: 4), label],

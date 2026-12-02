@@ -79,9 +79,10 @@ class JournalMessage extends StatelessWidget {
       children: [
         ExcludeSemantics(child: Icon(icon, size: 32, color: isError ? p.error : p.action)),
         const SizedBox(height: 16),
-        Text(title, style: Theme.of(context).textTheme.titleLarge),
+        Semantics(header: true, child: Text(title, style: Theme.of(context).textTheme.titleLarge)),
         const SizedBox(height: 8),
-        Text(description, style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: p.secondary)),
+        Semantics(liveRegion: isError, child: Text(description,
+          style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: p.secondary))),
         if (actionLabel != null && onAction != null) ...[
           const SizedBox(height: 20),
           JournalAction(label: actionLabel!, onPressed: onAction),

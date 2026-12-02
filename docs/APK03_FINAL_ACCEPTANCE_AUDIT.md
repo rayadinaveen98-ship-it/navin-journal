@@ -36,3 +36,6 @@ Decision: stop expanding scope. The next candidate is a fictional-data QA APK, n
 2. After visual source pass and founder build authorization, write a unique qa-request.json in debug_apk mode on the development branch once.
 3. Check authorize/analysis/engine-regression/widget jobs. Fix exact failures; rerun failed jobs for transient errors on same SHA; changed source requires fresh exact-head gates. Build only after prerequisites pass.
 4. Provide APK checksum/source commit and phone/tablet test sequence. No main merge until founder feedback and release gates.
+
+## Visual source pass — 2026-12-02
+Kept approved palette and platform font fallback. Calculated ink/paper contrast 14.33 light, 13.73 dark; secondary/canvas 6.57 light, 9.52 dark; stronger control outline/paper 3.57 light and 4.37 dark. Decorative strokes unchanged. Added shared selectable cover miniatures with explicit selected semantics, large text labels, input focus outline, wrapped writing toolbar with explicit tool names, scrollable editor status/error controls, 48 dp icon targets and narrow navigation handling. Two test cases authored, not run. No screenshots or device validation. Licensed typefaces and tablet split layout remain pending. Source stage ends here; request exact-head consolidated QA only on explicit founder build approval.

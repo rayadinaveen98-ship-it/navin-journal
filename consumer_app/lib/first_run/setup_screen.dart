@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../design/journal_components.dart';
 import '../design/journal_theme.dart';
+import '../design/journal_cover.dart';
 import 'first_run_controller.dart';
 
 class FirstJournalSetup extends StatefulWidget {
@@ -60,10 +61,8 @@ class _FirstJournalSetupState extends State<FirstJournalSetup> {
           const SizedBox(height: 10),
           Wrap(spacing: 8, runSpacing: 8, children: [
             for (final c in JournalCover.values)
-              ChoiceChip(label: Text(switch (c) {
-                JournalCover.sage => 'Sage', JournalCover.clay => 'Clay',
-                JournalCover.linen => 'Linen', JournalCover.slate => 'Slate',
-              }), selected: _cover == c, onSelected: (_) => setState(() => _cover = c)),
+              JournalCoverOption(cover:c.name,selected:_cover==c,
+                onTap:()=>setState(()=>_cover=c)),
           ]),
           const SizedBox(height: 24),
           if (widget.allowAppearance) ...[

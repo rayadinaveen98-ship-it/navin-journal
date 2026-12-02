@@ -200,19 +200,19 @@ class _MetadataWritingStudioState extends State<MetadataWritingStudio> with Widg
     if(_session.requiresReconciliation)return 'Save unconfirmed · recovery required';
     return _session.indicator.accessibleLabel;
   }
-  Widget _toolbar()=>SingleChildScrollView(scrollDirection:Axis.horizontal,child:Row(children:[
+  Widget _toolbar()=>Semantics(container:true,label:'Writing tools',child:Wrap(spacing:0,runSpacing:0,children:[
     IconButton(tooltip:'Undo page edit',onPressed:_tools&&_undo.isNotEmpty?()=>_history(false):null,icon:const Icon(Icons.undo)),
     IconButton(tooltip:'Redo page edit',onPressed:_tools&&_redo.isNotEmpty?()=>_history(true):null,icon:const Icon(Icons.redo)),
     for(final item in [('bold',Icons.format_bold),('italic',Icons.format_italic),('heading',Icons.title),('quote',Icons.format_quote)])
-      IconButton(tooltip:item.$1,onPressed:_tools?()=>_format(item.$1):null,icon:Icon(item.$2)),
+      IconButton(tooltip:switch(item.$1){'bold'=>'Bold selected text','italic'=>'Italic selected text','heading'=>'Heading for selected line',_=>'Quote selected line'},onPressed:_tools?()=>_format(item.$1):null,icon:Icon(item.$2)),
     IconButton(tooltip:'Bullet list',onPressed:_tools?()=>_list(TextStructure.bullet):null,icon:const Icon(Icons.format_list_bulleted)),
     IconButton(tooltip:'Numbered list',onPressed:_tools?()=>_list(TextStructure.numbered):null,icon:const Icon(Icons.format_list_numbered)),
   ]));
   @override Widget build(BuildContext context){
     final p=JournalPalette.of(context),theme=Theme.of(context);
     final canAnnotate=_tools&&_hasText;
-    const decoration=InputDecoration(filled:false,border:InputBorder.none,enabledBorder:InputBorder.none,
-      focusedBorder:InputBorder.none,contentPadding:EdgeInsets.zero);
+    final decoration=InputDecoration(filled:false,border:InputBorder.none,enabledBorder:InputBorder.none,
+      focusedBorder:UnderlineInputBorder(borderSide:BorderSide(color:p.action,width:2)),contentPadding:EdgeInsets.zero);
     return PopScope(canPop:_leave,onPopInvokedWithResult:(didPop,_){if(!didPop)unawaited(_save(close:true));},
       child:Scaffold(backgroundColor:p.paper,
         appBar:AppBar(backgroundColor:p.paper,leading:IconButton(tooltip:'Close and save',icon:const Icon(Icons.close),
@@ -223,6 +223,9 @@ class _MetadataWritingStudioState extends State<MetadataWritingStudio> with Widg
             TextButton(onPressed:_editable?()=>unawaited(_save()):null,child:const Text('Save')),
           ]),
         body:SafeArea(top:false,child:Column(children:[
+          Expanded(child:SingleChildScrollView(padding:const EdgeInsets.fromLTRB(24,12,24,32),
+            child:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:JournalTheme.pageWidth),
+              child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
           Padding(padding:const EdgeInsets.symmetric(horizontal:20,vertical:8),
             child:Semantics(liveRegion:true,child:Text(_status(),style:TextStyle(color:_invalid||_session.requiresReconciliation||_session.hasConflict?p.error:p.secondary)))),
           if(_session.hasConflict&&!_session.requiresReconciliation)
@@ -231,17 +234,15 @@ class _MetadataWritingStudioState extends State<MetadataWritingStudio> with Widg
           if(_session.copyAttempted&&_session.requiresReconciliation)
             const Padding(padding:EdgeInsets.symmetric(horizontal:20),child:Text('Copy not confirmed. Keep this draft open; automatic retry is disabled.')),
           if(_error!=null)Padding(padding:const EdgeInsets.symmetric(horizontal:20),child:Text(_error!,style:TextStyle(color:p.error))),
-          Expanded(child:SingleChildScrollView(padding:const EdgeInsets.fromLTRB(24,12,24,32),
-            child:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:JournalTheme.pageWidth),
-              child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+                const SizedBox(height:8),
                 TextField(key:const ValueKey('metadata-title'),controller:_title,readOnly:!_editable,
                   style:theme.textTheme.headlineLarge,textInputAction:TextInputAction.next,onSubmitted:(_)=>_focus.requestFocus(),
-                  decoration:decoration.copyWith(hintText:'Title (optional)')),
-                if(!_quiet)_toolbar(),
+                  decoration:decoration.copyWith(hintText:'Title (optional)',labelText:'Page title (optional)',floatingLabelBehavior:FloatingLabelBehavior.always)),
+                if(!_quiet)...[const SizedBox(height:8),_toolbar(),const Divider(),const SizedBox(height:8)],
                 TextField(key:const ValueKey('metadata-body'),controller:_body,focusNode:_focus,
                   readOnly:!_editable,autofocus:!_hasText,maxLines:null,minLines:8,
                   keyboardType:TextInputType.multiline,style:JournalTheme.reading(context),
-                  decoration:decoration.copyWith(hintText:'What is on your mind?')),
+                  decoration:decoration.copyWith(hintText:'What is on your mind?',labelText:'Journal entry',floatingLabelBehavior:FloatingLabelBehavior.always)),
                 Text('Words: '+_body.text.trim().split(RegExp(r'\s+')).where((w)=>w.isNotEmpty).length.toString(),
                   style:theme.textTheme.bodySmall?.copyWith(color:p.secondary)),
                 if(!_quiet)...[

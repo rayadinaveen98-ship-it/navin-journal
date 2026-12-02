@@ -9,40 +9,13 @@ import 'metadata_library_model.dart';
 import 'metadata_page_reader.dart';
 import '../settings/deletion_confirmation.dart';
 
-/// The four approved cover options share the same editorial geometry.
-/// No custom photos or remote images in this slice.
-const journalCoverColors={'sage':Color(0xFF475A43),'clay':Color(0xFFA45E42),
-  'linen':Color(0xFFEFE8DE),'slate':Color(0xFF46515C)};
-String _coverName(String value)=>value[0].toUpperCase()+value.substring(1);
+import '../design/journal_cover.dart';
 
-class JournalCoverTile extends StatelessWidget{
-  const JournalCoverTile({super.key,required this.cover,required this.name});
-  final String cover,name;
-  @override Widget build(BuildContext context){
-    final bg=journalCoverColors[cover]??journalCoverColors['sage']!;
-    final ink=cover=='linen'?const Color(0xFF282923):const Color(0xFFFFFCF7);
-    return Container(width:76,height:96,decoration:BoxDecoration(color:bg,
-      borderRadius:BorderRadius.circular(8),border:Border.all(color:JournalPalette.of(context).stroke)),
-      child:Row(children:[
-        Container(width:7,decoration:BoxDecoration(color:ink.withValues(alpha:.12),
-          borderRadius:const BorderRadius.horizontal(left:Radius.circular(7)))),
-        Expanded(child:Padding(padding:const EdgeInsets.all(8),child:Column(
-          crossAxisAlignment:CrossAxisAlignment.start,mainAxisAlignment:MainAxisAlignment.center,children:[
-            Icon(Icons.bookmark_outline,color:ink,size:18),const SizedBox(height:5),
-            Text(name,maxLines:2,overflow:TextOverflow.ellipsis,style:TextStyle(color:ink,fontFamily:'serif',fontSize:12)),
-          ]))),
-      ]));
-  }
-}
 Future<String?> chooseJournalCover(BuildContext context,String current)=>showDialog<String>(
   context:context,builder:(ctx)=>AlertDialog(title:const Text('Journal cover'),
     content:SingleChildScrollView(child:Wrap(spacing:16,runSpacing:16,children:[
       for(final cover in journalCoverColors.keys)
-        InkWell(onTap:()=>Navigator.pop(ctx,cover),child:Column(mainAxisSize:MainAxisSize.min,children:[
-          JournalCoverTile(cover:cover,name:'Journal'),
-          Row(mainAxisSize:MainAxisSize.min,children:[Text(_coverName(cover)),
-            if(cover==current)const Icon(Icons.check,size:18)]),
-        ])),
+        JournalCoverOption(cover:cover,selected:cover==current,onTap:()=>Navigator.pop(ctx,cover)),
     ])),
     actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel'))]));
 
