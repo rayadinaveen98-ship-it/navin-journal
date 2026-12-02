@@ -1,0 +1,147 @@
+name: APK 04 verified packaging retry
+on:
+  push:
+    branches: [feature/navin-apk04-living-journal]
+    paths: ['consumer_app/ci/apk04-packaging-retry.json']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: apk04-consumer-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  package-verified-source:
+    if: github.ref == 'refs/heads/feature/navin-apk04-living-journal'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify prior exact-source QA results and retry scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, pathlib, subprocess, urllib.request
+          request = pathlib.Path('consumer_app/ci/apk04-packaging-retry.json')
+          r = json.loads(request.read_text())
+          tested = '3bff390e896b3883d352287cb13ddd602fe0c113'
+          prior = 46880859379
+          assert r == {'source_commit': tested, 'prior_run_id': prior, 'scope': 'local-qa-cloud-disabled', 'request_id': 'apk04-package-20261202-01'}
+          changed = subprocess.check_output(['git','diff','--name-only',tested,'HEAD'],text=True).splitlines()
+          assert set(changed) == {str(request),'.github/workflows/apk04-packaging-retry.yml'}, changed
+          assert subprocess.check_output(['git','diff-tree','--no-commit-id','--name-only','-r','HEAD'],text=True).splitlines() == [str(request)]
+          base = os.environ['GITHUB_API_URL'] + '/repos/' + os.environ['GITHUB_REPOSITORY'] + '/actions/runs/' + str(prior)
+          def get(url):
+              req = urllib.request.Request(url, headers={'Authorization':'Bearer '+os.environ['GH_TOKEN'],'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'})
+              with urllib.request.urlopen(req,timeout=30) as result:
+                  return json.load(result)
+          run = get(base)
+          assert run['head_sha'] == tested and run['head_branch'] == 'feature/navin-apk04-living-journal'
+          assert run['name'] == 'APK 04 Consumer QA gates' and run['status'] == 'completed' and run['conclusion'] == 'failure'
+          jobs = get(base+'/jobs?per_page=100')
+          expected = {'authorize','consumer-analysis','consumer-widget','backend-contract','engine-regression (spikes/autosave_coordinator)','engine-regression (packages/journal_core)','engine-regression (packages/journal_editor)','engine-regression (spikes/recovery_archive)'}
+          assert jobs['total_count'] == 9
+          by_name = {j['name']:j for j in jobs['jobs']}
+          assert set(by_name) == expected | {'consumer-debug-apk'}
+          assert all(by_name[n]['status']=='completed' and by_name[n]['conclusion']=='success' for n in expected)
+          assert by_name['consumer-debug-apk']['conclusion']=='failure'
+          pathlib.Path(os.environ['RUNNER_TEMP'],'nj-packaging-provenance.json').write_text(json.dumps({**r,'packaging_workflow_commit':os.environ['GITHUB_SHA'],'verified_jobs':sorted(expected)},indent=2)+'\n')
+          print('All eight prerequisite jobs verified for exact source:',tested)
+          PY
+      - name: Checkout only the previously tested source
+        uses: actions/checkout@v4
+        with:
+          ref: '3bff390e896b3883d352287cb13ddd602fe0c113'
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+          cache: true
+      - name: Confirm source and SDK
+        run: |
+          test "$(git rev-parse HEAD)" = '3bff390e896b3883d352287cb13ddd602fe0c113'
+          flutter --version && dart --version
+      - name: Verify identity configuration and signing certificate
+        env:
+          NJ_QA_KEYSTORE_BASE64: ${{ secrets.NJ_QA_KEYSTORE_BASE64 }}
+          NJ_QA_KEYSTORE_PASSWORD: ${{ secrets.NJ_QA_KEYSTORE_PASSWORD }}
+          NJ_FIREBASE_CONFIG_BASE64: ${{ secrets.NJ_FIREBASE_CONFIG_BASE64 }}
+        run: python3 consumer_app/ci/identity_qa_preflight.py
+      - name: Configure identity-enabled QA shell
+        env:
+          NJ_QA_KEYSTORE_PASSWORD: ${{ secrets.NJ_QA_KEYSTORE_PASSWORD }}
+        run: bash consumer_app/ci/prepare_android.sh
+      - name: Compile tested Android source
+        working-directory: _apk03_consumer
+        env:
+          NJ_QA_KEYSTORE_PASSWORD: ${{ secrets.NJ_QA_KEYSTORE_PASSWORD }}
+        run: flutter build apk --debug -t lib/main.dart --dart-define=NAVIN_METADATA_QA=true --dart-define=NAVIN_MEDIA_QA=true --dart-define=NAVIN_AUTH_QA=true
+      - name: Locate APK and signing tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="$GITHUB_WORKSPACE/_apk03_consumer/build/app/outputs/flutter-apk/app-debug.apk"
+          test -s "$APK" || { echo 'Compiled APK missing'; exit 1; }
+          APKSIGNER=$(find "${ANDROID_HOME:?Missing Android SDK}/build-tools" -name apksigner | sort -V | tail -1)
+          test -x "$APKSIGNER" || { echo 'Executable apksigner unavailable'; exit 1; }
+          "$APKSIGNER" version
+          printf 'NJ_APK=%s\nNJ_APKSIGNER=%s\n' "$APK" "$APKSIGNER" >> "$GITHUB_ENV"
+      - name: Inspect compiled certificate then explicitly sign with approved QA key
+        env:
+          NJ_QA_KEYSTORE_PASSWORD: ${{ secrets.NJ_QA_KEYSTORE_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'Original Gradle APK certificate (diagnostic only):'
+          "$NJ_APKSIGNER" verify --verbose --print-certs "$NJ_APK" || echo 'Original signature verification failed; final approved signature is mandatory'
+          test -s "$NJ_QA_KEYSTORE_PATH"
+          SIGNED="$RUNNER_TEMP/navin-journal-qa-signed.apk"
+          "$NJ_APKSIGNER" sign --ks "$NJ_QA_KEYSTORE_PATH" --ks-type PKCS12 --ks-key-alias navin-journal-qa --ks-pass env:NJ_QA_KEYSTORE_PASSWORD --key-pass env:NJ_QA_KEYSTORE_PASSWORD --out "$SIGNED" "$NJ_APK"
+          test -s "$SIGNED"
+      - name: Verify exact final signature and create provenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          SIGNED="$RUNNER_TEMP/navin-journal-qa-signed.apk"
+          REPORT="$RUNNER_TEMP/nj-apk-cert.txt"
+          "$NJ_APKSIGNER" verify --verbose --print-certs "$SIGNED" | tee "$REPORT"
+          python3 - <<'PY'
+          import os, pathlib, re
+          report=pathlib.Path(os.environ['RUNNER_TEMP'],'nj-apk-cert.txt').read_text()
+          assert re.search(r'^Number of signers:\s*1\s*$',report,re.M), 'Expected exactly one APK signer'
+          for algo,expected in [('SHA-256','452ac55d058c2dc1388124103eb511863bffed3947a4e8386b0d0518f02ee79b'),('SHA-1','5f2f8d5590e229c6ad3b4f4154685beb1431f7e7')]:
+              values=re.findall(r'^Signer #1 certificate '+algo+r' digest:\s*([0-9a-fA-F:]+)\s*$',report,re.M)
+              assert len(values)==1 and values[0].replace(':','').lower()==expected, 'Final certificate mismatch: '+algo
+          print('Final approved QA certificate verified')
+          PY
+          OUT="$(dirname "$NJ_APK")"
+          cp "$SIGNED" "$NJ_APK"
+          cp "$REPORT" "$OUT/SIGNING_CERTIFICATE.txt"
+          cp consumer_app/ci/apk04-qa-request.json "$OUT/QA_SCOPE.json"
+          cp "$RUNNER_TEMP/nj-packaging-provenance.json" "$OUT/PACKAGING_RETRY.json"
+          git rev-parse HEAD > "$OUT/SOURCE_COMMIT"
+          (cd "$OUT" && sha256sum app-debug.apk > SHA256SUMS && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: navin-apk04-consumer-QA-NON-SENSITIVE-ONLY
+          path: |
+            _apk03_consumer/build/app/outputs/flutter-apk/app-debug.apk
+            _apk03_consumer/build/app/outputs/flutter-apk/SHA256SUMS
+            _apk03_consumer/build/app/outputs/flutter-apk/SOURCE_COMMIT
+            _apk03_consumer/build/app/outputs/flutter-apk/SIGNING_CERTIFICATE.txt
+            _apk03_consumer/build/app/outputs/flutter-apk/QA_SCOPE.json
+            _apk03_consumer/build/app/outputs/flutter-apk/PACKAGING_RETRY.json
+          retention-days: 14
+          if-no-files-found: error
+      - name: Remove private QA key and temporary signed APK
+        if: always()
+        run: rm -f "$RUNNER_TEMP/navin-journal-qa-signing.p12" "$RUNNER_TEMP/navin-journal-qa-signed.apk" "$RUNNER_TEMP/navin-journal-qa-signed.apk.idsig"
