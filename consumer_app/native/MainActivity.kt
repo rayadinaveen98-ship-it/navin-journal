@@ -9,6 +9,13 @@ import android.provider.OpenableColumns
 import java.io.BufferedInputStream
 import java.util.UUID
 import android.graphics.BitmapFactory
+import android.graphics.Bitmap
+import android.os.HandlerThread
+import java.io.InputStream
+import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import android.media.MediaDataSource
 import android.media.MediaPlayer
 import java.io.ByteArrayOutputStream
@@ -37,6 +44,10 @@ class MainActivity : FlutterActivity() {
     private var preferencesChannel: MethodChannel? = null
     private var backupChannel: MethodChannel? = null
     private var mediaChannel: MethodChannel? = null
+    private var rangePreviewChannel: MethodChannel? = null
+    private var rangePreview: RangePreviewSession? = null
+    private var rangePlayerThread: HandlerThread? = null
+    private var rangePlayerHandler: Handler? = null
     private var privacyChannel: MethodChannel? = null
     private var pendingPrivacy: MethodChannel.Result? = null
     private var privacyAction: String? = null
@@ -46,7 +57,7 @@ class MainActivity : FlutterActivity() {
     private var eraseDeadline = 0L
     private fun privacyPrefs() = getSharedPreferences("journal_privacy_v1", MODE_PRIVATE)
     private fun beginCredential(action: String, reply: MethodChannel.Result) {
-        if (pendingPrivacy != null || pendingDocument != null || streamActive()) {
+        if (pendingPrivacy != null || pendingDocument != null || streamActive() || rangePreview != null) {
             reply.error("BUSY", "Another operation is active", null); return
         }
         eraseAuthorized = false
@@ -110,7 +121,7 @@ class MainActivity : FlutterActivity() {
     private fun streamActive() = streamToken != null || streamOpening || streamReading
 
     private fun startDocument(call: MethodCall, result: MethodChannel.Result) {
-        if (pendingDocument != null || pendingPrivacy != null || streamActive()) {
+        if (pendingDocument != null || pendingPrivacy != null || streamActive() || rangePreview != null) {
             result.error("BUSY", "Another document operation is active", null)
             return
         }
@@ -421,7 +432,221 @@ class MainActivity : FlutterActivity() {
             stopAudio(); result.error("MEDIA_UNAVAILABLE", "Audio could not be opened", null)
         }
     }
+    // Fixture-only reverse range bridge. Native decoding must NEVER block
+    // the main looper: Flutter's method-channel callback is delivered there.
+    private class RangeSource(
+        val token: String, val length: Int, private val channel: MethodChannel,
+        private val main: Handler
+    ): MediaDataSource() {
+        private val ended = AtomicBoolean(false)
+        val closed: Boolean get() = ended.get()
+        override fun getSize(): Long = if (closed) -1L else length.toLong()
+        @Synchronized override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+            if (closed || position < 0 || offset < 0 || size < 0 ||
+                offset.toLong() + size > buffer.size || Looper.myLooper() == Looper.getMainLooper()) {
+                throw IOException("Range unavailable")
+            }
+            if (size == 0) return 0
+            if (position >= length) return -1
+            val count = minOf(size, 256 * 1024, length - position.toInt())
+            val latch = CountDownLatch(1)
+            val guard = Any()
+            var finished = false
+            var answer: ByteArray? = null
+            fun complete(value: ByteArray?) {
+                synchronized(guard) {
+                    if (finished || closed) value?.fill(0)
+                    else { answer = value; finished = true }
+                }
+                latch.countDown()
+            }
+            if (!main.post {
+                if (closed) complete(null)
+                else try {
+                    channel.invokeMethod("readAt", mapOf("token" to token,
+                        "offset" to position.toInt(), "maximum" to count), object: MethodChannel.Result {
+                        override fun success(result: Any?) = complete(result as? ByteArray)
+                        override fun error(code: String, message: String?, details: Any?) = complete(null)
+                        override fun notImplemented() = complete(null)
+                    })
+                } catch (_: Exception) { complete(null) }
+            }) throw IOException("Range unavailable")
+            val ready = try { latch.await(20, TimeUnit.SECONDS) }
+                catch (_: InterruptedException) { Thread.currentThread().interrupt(); false }
+            synchronized(guard) {
+                finished = true
+                val bytes = answer
+                answer = null
+                try {
+                    if (!ready || closed || bytes == null || bytes.size != count)
+                        throw IOException("Range unverified")
+                    System.arraycopy(bytes, 0, buffer, offset, count)
+                    return count
+                } finally { bytes?.fill(0) }
+            }
+        }
+        override fun close() { ended.set(true) }
+    }
+    private class RangeInput(private val source: RangeSource): InputStream() {
+        private var position = 0L
+        override fun read(): Int {
+            val b = ByteArray(1)
+            val n = read(b, 0, 1)
+            return if (n < 0) -1 else b[0].toInt() and 255
+        }
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            val n = source.readAt(position, b, off, len)
+            if (n > 0) position += n
+            return n
+        }
+        override fun skip(n: Long): Long {
+            if (n <= 0) return 0
+            val count = minOf(n, source.length.toLong() - position)
+            position += count
+            return count
+        }
+        override fun available(): Int = (source.length.toLong() - position).toInt()
+        // A decoder pass closes only its cursor, not the shared range session.
+        override fun close() {}
+    }
+    private class RangePreviewSession(val source: RangeSource, val mime: String,
+        var pending: MethodChannel.Result?) {
+        // Player is accessed exclusively on its own looper.
+        var player: MediaPlayer? = null
+    }
+    private fun playerLooper(): Handler {
+        rangePlayerHandler?.let { return it }
+        val thread = HandlerThread("navin-fixture-audio").apply { start() }
+        rangePlayerThread = thread
+        return Handler(thread.looper).also { rangePlayerHandler = it }
+    }
+    private fun finishRangePreview(session: RangePreviewSession, reason: String, notify: Boolean) {
+        if (rangePreview !== session) return
+        rangePreview = null
+        session.source.close()
+        rangePlayerHandler?.post {
+            try { session.player?.release() } catch (_: Exception) {}
+            session.player = null
+        }
+        session.pending?.error("PREVIEW_UNAVAILABLE", "Media preview not confirmed", null)
+        session.pending = null
+        if (notify) rangePreviewChannel?.invokeMethod("ended",
+            mapOf("token" to session.source.token, "reason" to reason))
+    }
+    private fun decodeRangeImage(session: RangePreviewSession): ByteArray {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BufferedInputStream(RangeInput(session.source), 65536).use {
+            BitmapFactory.decodeStream(it, null, bounds)
+        }
+        require(bounds.outMimeType == session.mime && bounds.outWidth > 0 && bounds.outHeight > 0 &&
+            bounds.outWidth.toLong() * bounds.outHeight <= 16000000L)
+        var sample = 1
+        while ((bounds.outWidth.toLong() + sample - 1) / sample > 1080 ||
+            (bounds.outHeight.toLong() + sample - 1) / sample > 1080) sample *= 2
+        val options = BitmapFactory.Options().apply { inSampleSize = sample }
+        val bitmap = BufferedInputStream(RangeInput(session.source), 65536).use {
+            BitmapFactory.decodeStream(it, null, options)
+        } ?: throw IOException("Image unavailable")
+        try {
+            require(bitmap.width in 1..1080 && bitmap.height in 1..1080 && !session.source.closed)
+            val output = ByteArrayOutputStream()
+            require(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output))
+            require(output.size() in 1..(6 * 1024 * 1024))
+            return output.toByteArray()
+        } finally { bitmap.recycle() }
+    }
+    private fun startRangePreview(call: MethodCall, reply: MethodChannel.Result) {
+        val channel = rangePreviewChannel
+        val token = call.argument<String>("token")
+        val size = call.argument<Int>("length")
+        val mime = call.argument<String>("mime")
+        val photo = call.method == "image"
+        if (channel == null || token == null || !Regex("[a-f0-9]{32}").matches(token) ||
+            size == null || size !in 1..maxStreamMedia ||
+            (photo && mime !in setOf("image/jpeg", "image/png")) ||
+            (!photo && mime !in setOf("audio/mpeg", "audio/mp4", "audio/wav", "audio/x-wav", "audio/ogg", "audio/aac")) ||
+            rangePreview != null || pendingDocument != null || pendingPrivacy != null || streamActive()) {
+            reply.error("PREVIEW_INVALID", "Media preview unavailable", null); return
+        }
+        stopAudio()
+        val session = RangePreviewSession(RangeSource(token, size, channel, handler), mime!!, reply)
+        rangePreview = session
+        if (photo) {
+            try {
+                executor.execute {
+                    try {
+                        val bytes = decodeRangeImage(session)
+                        handler.post {
+                            if (rangePreview === session && !session.source.closed) {
+                                session.pending?.success(bytes)
+                                session.pending = null
+                                finishRangePreview(session, "complete", false)
+                            }
+                            bytes.fill(0)
+                        }
+                    } catch (_: Exception) {
+                        handler.post { finishRangePreview(session, "error", false) }
+                    }
+                }
+            } catch (_: RejectedExecutionException) { finishRangePreview(session, "error", false) }
+        } else {
+            val looper = playerLooper()
+            if (!looper.post {
+                try {
+                    if (session.source.closed) throw IOException("Closed")
+                    val player = MediaPlayer()
+                    session.player = player
+                    player.setOnPreparedListener { ready ->
+                        try {
+                            if (session.source.closed) throw IOException("Closed")
+                            ready.start()
+                            val duration = ready.duration
+                            handler.post {
+                                if (rangePreview === session) {
+                                    session.pending?.success(mapOf("durationMs" to duration))
+                                    session.pending = null
+                                }
+                            }
+                        } catch (_: Exception) {
+                            handler.post { finishRangePreview(session, "error", true) }
+                        }
+                    }
+                    player.setOnCompletionListener { handler.post { finishRangePreview(session, "complete", true) } }
+                    player.setOnErrorListener { _, _, _ ->
+                        handler.post { finishRangePreview(session, "error", true) }; true
+                    }
+                    player.setDataSource(session.source)
+                    player.prepareAsync()
+                } catch (_: Exception) {
+                    handler.post { finishRangePreview(session, "error", true) }
+                }
+            }) finishRangePreview(session, "error", true)
+        }
+    }
+    private fun seekRangeAudio(call: MethodCall, reply: MethodChannel.Result) {
+        val session = rangePreview
+        val ms = call.argument<Int>("positionMs")
+        val token = call.argument<String>("token")
+        val looper = rangePlayerHandler
+        if (session == null || session.source.token != token || !session.mime.startsWith("audio/") ||
+            session.pending != null || ms == null || ms < 0 || looper == null) {
+            reply.error("SEEK_INVALID", "Audio seek unavailable", null); return
+        }
+        if (!looper.post {
+            try {
+                val player = session.player ?: throw IOException("Closed")
+                require(!session.source.closed && ms <= player.duration)
+                player.seekTo(ms)
+                handler.post {
+                    if (rangePreview === session) reply.success(null)
+                    else reply.error("SEEK_INVALID", "Audio closed", null)
+                }
+            } catch (_: Exception) { handler.post { reply.error("SEEK_INVALID", "Audio seek unavailable", null) } }
+        }) reply.error("SEEK_INVALID", "Audio seek unavailable", null)
+    }
+
     override fun onStop() {
+        rangePreview?.let { finishRangePreview(it, "background", true) }
         if (streamActive()) invalidateMediaStream()
         stopAudio()
         super.onStop()
@@ -453,6 +678,20 @@ class MainActivity : FlutterActivity() {
                 }
                 "play" -> startAudio(call, result)
                 "stop" -> { stopAudio(); result.success(null) }
+                else -> result.notImplemented()
+            }
+        }
+        rangePreviewChannel = MethodChannel(messenger, "navin_journal/consumer_media_preview_fixture_v1")
+        rangePreviewChannel?.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "image", "play" -> startRangePreview(call, result)
+                "seek" -> seekRangeAudio(call, result)
+                "close" -> {
+                    val session = rangePreview
+                    if (session != null && session.source.token == call.argument<String>("token"))
+                        finishRangePreview(session, "closed", false)
+                    result.success(null)
+                }
                 else -> result.notImplemented()
             }
         }
@@ -579,6 +818,10 @@ class MainActivity : FlutterActivity() {
         preferencesChannel?.setMethodCallHandler(null)
         backupChannel?.setMethodCallHandler(null)
         mediaChannel?.setMethodCallHandler(null)
+        rangePreview?.let { finishRangePreview(it, "destroyed", true) }
+        rangePreviewChannel?.setMethodCallHandler(null)
+        rangePlayerThread?.quitSafely()
+        rangePlayerThread = null; rangePlayerHandler = null
         privacyChannel?.setMethodCallHandler(null)
         pendingPrivacy?.error("AUTH_UNAVAILABLE", "App closed during authentication", null)
         pendingPrivacy = null; privacyAction = null; eraseAuthorized = false
