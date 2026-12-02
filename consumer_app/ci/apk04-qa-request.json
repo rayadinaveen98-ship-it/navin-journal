@@ -1,6 +1,6 @@
 {
-  "request_id": "apk04-qa-20261202-01",
+  "request_id": "apk04-qa-20261202-02",
   "mode": "debug_apk",
-  "source_commit": "9e3fd3bcb476ab434d2a8dc5d84967966f90b2b0",
+  "source_commit": "d8c31c27a97a47089461ccd7874db62d79b9a715",
   "scope": "local-qa-cloud-disabled"
 }
