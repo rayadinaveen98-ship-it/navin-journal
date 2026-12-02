@@ -133,7 +133,7 @@ class EncryptedMediaStore {
 
   // Verify authenticated chunks AND complete ciphertext digest from the
   // same open file handle. No plaintext destination or unbounded buffer.
-  Future<String> _verify(File file,MediaBlobIdentity id)async{
+  Future<String> _verify(File file,MediaBlobIdentity id,{String? legacyPlainSha256})async{
     if(await FileSystemEntity.type(file.path,followLinks:false)!=FileSystemEntityType.file){
       throw const MediaStoreRejected();
     }
@@ -143,11 +143,15 @@ class EncryptedMediaStore {
       key=keys._blobCopy();
       if(await handle.length()!=id.encodedLength)throw const MediaStoreRejected();
       final hash=Sha256().newHashSink();
+      final plainHash=legacyPlainSha256==null?null:Sha256().newHashSink();
       try{
-        await ChunkedMediaCodec().verify(identity:id,mediaKey:key,read:(maximum)async{
+        await ChunkedMediaCodec().decrypt(identity:id,mediaKey:key,read:(maximum)async{
           final part=await handle.read(maximum);hash.add(part);return part;
-        });
-      }finally{hash.close();}
+        },write:(bytes)async{plainHash?.add(bytes);});
+      }finally{hash.close();plainHash?.close();}
+      if(plainHash!=null&&!_equal(base64Encode((await plainHash.hash()).bytes),legacyPlainSha256!)){
+        throw const MediaStoreRejected();
+      }
       return _hex((await hash.hash()).bytes);
     }finally{key?.fillRange(0,key.length,0);await handle.close();}
   }
@@ -187,6 +191,16 @@ class EncryptedMediaStore {
   Future<void> verify(Map<String,Object?> authenticatedCatalogRecord)=>_exclusive(()async{
     final manifest=await MediaFileManifest.authenticate(authenticatedCatalogRecord,keys);
     if(!_equal(await _verify(_file(manifest.identity),manifest.identity),manifest.cipherSha256)){
+      throw const MediaStoreRejected();
+    }
+  });
+
+  /// Independent plaintext equivalence check against an authenticated legacy
+  /// attachment digest. No plaintext is retained or exported.
+  Future<void> verifyLegacyPlaintext(Map<String,Object?> record,String expectedBase64Sha256)=>_exclusive(()async{
+    final manifest=await MediaFileManifest.authenticate(record,keys);
+    if(!_equal(await _verify(_file(manifest.identity),manifest.identity,
+      legacyPlainSha256:expectedBase64Sha256),manifest.cipherSha256)){
       throw const MediaStoreRejected();
     }
   });

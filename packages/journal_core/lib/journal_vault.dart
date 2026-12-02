@@ -28,11 +28,14 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:navin_journal_recovery_archive_spike/product_snapshot_v4.dart';
 import 'package:navin_journal_recovery_archive_spike/product_archive_v4.dart';
 import 'native_restore_publisher.dart';
+import 'chunked_media_codec.dart';
+import 'encrypted_media_store.dart';
 import 'staged_product_restore.dart' show ProductRestoreRejected;
 
 part 'metadata_migration.dart';
 part 'metadata_fixture_store.dart';
 part 'metadata_archive_store.dart';
+part 'media_catalog_migration.dart';
 
 class JournalConflict implements Exception {
   const JournalConflict();
