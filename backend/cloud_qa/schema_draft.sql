@@ -18,7 +18,10 @@ create table public.nj_cloud_vault (
   active boolean not null default true,
   commit_seq bigint not null default 0 check (commit_seq between 0 and 9007199254740991),
   reserved_bytes bigint not null default 0,
-  check (reserved_bytes between 0 and 104857600)
+  metadata_bytes bigint not null default 0,
+  object_count integer not null default 0 check (object_count between 0 and 256),
+  check (reserved_bytes >= 0 and metadata_bytes between 0 and 16777216
+    and reserved_bytes + metadata_bytes <= 104857600)
 );
 create table nj_cloud_private.object_reservation (
   vault_id text not null references public.nj_cloud_vault(vault_id),
@@ -158,10 +161,10 @@ begin
     end if;
     return jsonb_build_object('status','reserved','verified',old.verified);
   end if;
-  if v.reserved_bytes+total>104857600 then return jsonb_build_object('status','quota'); end if;
+  if v.object_count>=256 or v.reserved_bytes+v.metadata_bytes+total>104857600 then return jsonb_build_object('status','quota'); end if;
   insert into nj_cloud_private.object_reservation(vault_id,epoch,object_id,manifest_length,manifest_digest,cipher_bytes,parts)
     values(p_vault,p_epoch,p_object,p_manifest_length,p_manifest_digest,total,p_parts);
-  update public.nj_cloud_vault set reserved_bytes=reserved_bytes+total where vault_id=p_vault;
+  update public.nj_cloud_vault set reserved_bytes=reserved_bytes+total, object_count=object_count+1 where vault_id=p_vault;
   return jsonb_build_object('status','reserved','verified',false);
 end $$;
 revoke all on function public.nj_cloud_reserve(text,text,integer,text,integer,text,jsonb) from public,anon,authenticated;
@@ -194,7 +197,7 @@ returns jsonb language plpgsql security invoker set search_path='' as $$
 declare
   v public.nj_cloud_vault%rowtype;
   old public.nj_cloud_operation%rowtype;
-  rev integer; seq bigint; ref jsonb; prev text := ''; oid text;
+  rev integer; seq bigint; ref jsonb; prev text := ''; oid text; charge bigint;
 begin
   select * into v from public.nj_cloud_vault where vault_id=p_vault for update;
   if not found or v.owner_uid is distinct from p_uid or not v.active or v.epoch is distinct from p_epoch
@@ -235,15 +238,46 @@ begin
     end if;
     prev:=oid;
   end loop;
+  -- Logical byte budget, not a measurement of database physical usage.
+  charge:=octet_length(p_ciphertext)+octet_length(p_header::text)+1024;
+  if v.commit_seq>=4096 or v.metadata_bytes+charge>16777216 or
+    v.reserved_bytes+v.metadata_bytes+charge>104857600 then
+    return jsonb_build_object('status','quota');
+  end if;
   seq:=v.commit_seq+1;
   insert into public.nj_cloud_operation(vault_id,epoch,operation_id,target_id,base_revision,revision,commit_seq,digest,header,ciphertext)
     values(p_vault,p_epoch,p_operation,p_target,p_base,p_base+1,seq,p_digest,p_header,p_ciphertext);
   insert into public.nj_cloud_head(vault_id,epoch,target_id,revision,operation_id)
     values(p_vault,p_epoch,p_target,p_base+1,p_operation)
     on conflict(vault_id,epoch,target_id) do update set revision=excluded.revision,operation_id=excluded.operation_id;
-  update public.nj_cloud_vault set commit_seq=seq where vault_id=p_vault;
+  update public.nj_cloud_vault set commit_seq=seq,metadata_bytes=metadata_bytes+charge where vault_id=p_vault;
   return jsonb_build_object('status','confirmed','revision',p_base+1,'sequence',seq,'digest',p_digest);
 end $$;
 revoke all on function public.nj_cloud_commit(text,text,integer,text,text,integer,text,jsonb,bytea) from public,anon,authenticated;
 grant execute on function public.nj_cloud_commit(text,text,integer,text,text,integer,text,jsonb,bytea) to service_role;
+
+-- Service-only atomic receipt lookup. Absence + current revision are read
+-- under the same vault lock as commit. Retry still needs server CAS.
+create function public.nj_cloud_lookup(p_uid text,p_vault text,p_epoch integer,p_operation text,p_target text,p_digest text)
+returns jsonb language plpgsql security invoker set search_path='' as $$
+declare v public.nj_cloud_vault%rowtype; old public.nj_cloud_operation%rowtype; rev integer;
+begin
+  select * into v from public.nj_cloud_vault where vault_id=p_vault for update;
+  if not found or v.owner_uid is distinct from p_uid or not v.active or v.epoch is distinct from p_epoch
+    or not exists(select 1 from nj_cloud_private.enrollment where uid=p_uid and enabled) then
+    raise exception 'cloud unavailable' using errcode='42501';
+  end if;
+  if coalesce(p_operation,'') !~ '^[0-9a-f]{32}$' or coalesce(p_target,'') !~ '^[0-9a-f]{32}$' or
+     coalesce(p_digest,'') !~ '^[0-9a-f]{64}$' then raise exception 'invalid lookup'; end if;
+  select * into old from public.nj_cloud_operation where vault_id=p_vault and epoch=p_epoch and operation_id=p_operation;
+  if found then
+    if old.digest<>p_digest or old.target_id<>p_target then raise exception 'operation ID reused'; end if;
+    return jsonb_build_object('status','confirmed','revision',old.revision,'sequence',old.commit_seq,'digest',old.digest);
+  end if;
+  select revision into rev from public.nj_cloud_head where vault_id=p_vault and epoch=p_epoch and target_id=p_target;
+  return jsonb_build_object('status','absent','revision',coalesce(rev,0));
+end $$;
+revoke all on function public.nj_cloud_lookup(text,text,integer,text,text,text) from public,anon,authenticated;
+grant execute on function public.nj_cloud_lookup(text,text,integer,text,text,text) to service_role;
+
 commit;
