@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../data/metadata_consumer_vault.dart';
 import '../design/journal_theme.dart';
+import '../design/living_book_launch.dart';
 import '../first_run/first_run_controller.dart';
 import '../first_run/first_run_gate.dart';
 import '../settings/local_preferences.dart';
@@ -98,11 +99,12 @@ class _MetadataConsumerAppState extends State<MetadataConsumerApp>{
         final media=MediaQuery.of(context);
         return MediaQuery(data:media.copyWith(disableAnimations:media.disableAnimations||_preferences.value.reduceMotion),child:child!);
       },
-      home:_transition?const Scaffold(body:Center(child:CircularProgressIndicator())):
+      home:LivingBookLaunchGate(preferencesReady:!_preferences.busy,
+        destination:(_)=>_transition?const Scaffold(body:Center(child:CircularProgressIndicator())):
         !_privacy.allowed?MetadataLockedScreen(privacy:_privacy):
-        FirstRunGate(controller:_controller,allowPersonalization:true,allowAppearance:false,
+        FirstRunGate(controller:_controller,allowPersonalization:true,allowAppearance:false,animateWelcomeMark:false,
         restorePage:(_)=>FreshRestoreScreen(restore:_vault.restoreFresh,documents:AndroidBackupDocuments()),
         home:(context)=>MetadataConsumerHome(worker:_vault.worker,preferences:_preferences,openPrivacy:_openPrivacy,
           openBackup:(ctx) async {await Navigator.push(ctx,MaterialPageRoute(builder:(_)=>BackupScreen(
-            service:MetadataBackupService(_vault.worker,AndroidBackupDocuments()))));}))));
+            service:MetadataBackupService(_vault.worker,AndroidBackupDocuments()))));})))));
 }

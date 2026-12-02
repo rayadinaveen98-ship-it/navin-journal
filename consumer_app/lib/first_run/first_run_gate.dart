@@ -10,9 +10,9 @@ import 'setup_screen.dart';
 /// Never mount this with an in-memory adapter in a consumer build.
 class FirstRunGate extends StatefulWidget {
   const FirstRunGate({super.key, required this.controller, required this.home,
-    this.locked, this.recovery, this.onRestore, this.restorePage, this.onSignUp, this.onSignIn, this.allowPersonalization = true, this.allowAppearance = true});
+    this.locked, this.recovery, this.onRestore, this.restorePage, this.onSignUp, this.onSignIn, this.allowPersonalization = true, this.allowAppearance = true, this.animateWelcomeMark = true});
   final FirstRunController controller;
-  final bool allowPersonalization, allowAppearance;
+  final bool allowPersonalization, allowAppearance, animateWelcomeMark;
   final WidgetBuilder home;
   final WidgetBuilder? locked, recovery, restorePage;
   final VoidCallback? onRestore, onSignUp, onSignIn;
@@ -46,7 +46,7 @@ class _FirstRunGateState extends State<FirstRunGate> {
               ? 'Creating your journal' : 'Opening your journal',
               child: const CircularProgressIndicator()))));
         case FirstRunStage.welcome:
-          final animate = !_animated;
+          final animate = widget.animateWelcomeMark && !_animated;
           _animated = true;
           return WelcomeScreen(onStartLocally: c.startTour,
             onRestore: widget.restorePage == null ? widget.onRestore : () async {
