@@ -69,3 +69,5 @@ R05-E3a (2026-12-02): verified encrypted private spool export, fixture worker ex
 R05-E3b-1 (2026-12-02): independent exact-byte V5 restore comparison and reserved non-active candidate publication staged, one fault-injection test authored, not run. Off-isolate orchestration and host envelope/activation still pending. Existing 2 MiB app unchanged.
 
 R05-E3b-2 (2026-12-02): off-isolate V5 preflight, receipt-bound restore, reserved publication and separate verification worker staged; one integration test authored, not executed. Host wrapped-envelope ownership, legacy dispatch, active activation and large-media UI wiring remain next. APK03/main unchanged; no CI.
+
+R05-E3b-3 (2026-12-02): host lifetime lease, pre-authentication, durable recovery reservation and wrapped-key envelope, independent device-key reopen/compare and interrupted V5 recovery startup guard staged. One regression test authored, not run. Active publication, UI wiring and migration remain pending. Existing APK03/main unchanged.

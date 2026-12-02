@@ -268,6 +268,42 @@ class NativeRestorePublisher {
     }
   }
 
+  /// Persist the blocking restore reservation before any key provisioning.
+  /// Exact private-root sibling name and contents, never a caller data file.
+  Future<void> syncMediaRecoveryReservation(File reservation)async{
+    final match=RegExp(r'^\.navin-v5-verified-([0-9a-f]{32})\.reservation$')
+      .firstMatch(reservation.uri.pathSegments.last);
+    if(match==null||
+      await FileSystemEntity.type(reservation.path,followLinks:false)!=FileSystemEntityType.file||
+      await FileSystemEntity.type(reservation.parent.path,followLinks:false)!=FileSystemEntityType.directory||
+      await reservation.length()!=32||await reservation.readAsString()!=match.group(1)){
+      throw const NativeRestorePublicationUnavailable();
+    }
+    _sync(reservation.path);_sync(reservation.parent.path,directory:true);
+  }
+
+  /// Flush the wrapped key file and directory before any candidate write.
+  /// No raw keys or unrelated files are accepted.
+  Future<void> syncMediaRecoveryEnvelope(Directory envelope,File reservation)async{
+    await syncMediaRecoveryReservation(reservation);
+    final op=await reservation.readAsString();
+    if(envelope.parent.absolute.path!=reservation.parent.absolute.path||
+      envelope.absolute.path!=reservation.parent.absolute.path+
+        Platform.pathSeparator+'.navin-v5-envelope-'+op||
+      await FileSystemEntity.type(envelope.path,followLinks:false)!=FileSystemEntityType.directory){
+      throw const NativeRestorePublicationUnavailable();
+    }
+    final children=await envelope.list(followLinks:false).toList();
+    final file=File(envelope.path+Platform.pathSeparator+'envelope.json');
+    if(children.length!=1||children.single.path!=file.path||
+      await FileSystemEntity.type(file.path,followLinks:false)!=FileSystemEntityType.file||
+      await file.length()<1||await file.length()>8192){
+      throw const NativeRestorePublicationUnavailable();
+    }
+    _sync(file.path);_sync(envelope.path,directory:true);
+    _sync(envelope.parent.path,directory:true);
+  }
+
   /// Publish only a reserved NON-ACTIVE fixture candidate. Caller has
   /// independently verified its contents and owns the exclusive lease.
   static const mediaCandidateMarker='.navin-v5-verified-candidate';

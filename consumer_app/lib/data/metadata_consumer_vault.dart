@@ -2,6 +2,9 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:navin_journal_core/native_restore_publisher.dart';
 import 'package:navin_journal_editor/metadata_recovery_worker.dart';
+import 'package:navin_journal_editor/media_recovery_fixture_worker.dart';
+import 'package:navin_journal_editor/metadata_editor_session.dart';
+import '../recovery/archive_spool_fixture.dart';
 import 'package:navin_journal_recovery_archive_spike/recovery_archive.dart';
 import 'package:flutter/services.dart';
 import 'package:navin_journal_bridge_probe/android_key_bridge.dart';
@@ -87,6 +90,18 @@ class MetadataConsumerVault implements FirstRunPort {
     !await _absent(root.path+'/consumer-restore-candidate-v1')||
     !await _absent(root.path+'/consumer-restore-reservation-v1');
 
+  // Any interrupted V5 candidate/key provisioning blocks fresh creation.
+  // Spools alone are not authority to create or replace a vault.
+  Future<bool> _mediaRecoveryPending(Directory root) async{
+    await for(final item in root.list(followLinks:false)){
+      final name=item.path.split(Platform.pathSeparator).last;
+      if(name.startsWith('.navin-v5-verified-')||
+        name.startsWith('.navin-v5-envelope-')||
+        name.startsWith('.navin-v5-candidate-'))return true;
+    }
+    return false;
+  }
+
   Future<bool> _validLayout(Directory dir) async{
     if(await _type(dir.path)!=FileSystemEntityType.directory)return false;
     if(await _type(dir.path+'/vault')==FileSystemEntityType.directory){
@@ -138,7 +153,7 @@ class MetadataConsumerVault implements FirstRunPort {
   Future<VaultPresence> inspect()=>_exclusive((root) async{
     final dir=_active(root);
     if(!await _absent(_eraseMarker(root).path))return VaultPresence.recoveryPending;
-    if(await _legacyRecoveryPending(root))return VaultPresence.recoveryPending;
+    if(await _legacyRecoveryPending(root)||await _mediaRecoveryPending(root))return VaultPresence.recoveryPending;
     if(await _absent(dir.path)){
       if(!await _absent(_reservation(root).path)||await _restorePending(root))return VaultPresence.recoveryPending;
       return _worker==null?VaultPresence.absent:VaultPresence.inconsistent;
@@ -165,7 +180,7 @@ class MetadataConsumerVault implements FirstRunPort {
     if(!request.valid||request.appearance!=JournalAppearance.system)throw ArgumentError('Unsupported setup');
     final dir=_active(root), reservation=_reservation(root);
     if(!await _absent(_eraseMarker(root).path)||_worker!=null||!await _absent(dir.path)||!await _absent(reservation.path)||
-       await _legacyRecoveryPending(root)||await _restorePending(root))throw StateError('Existing or interrupted vault');
+       await _legacyRecoveryPending(root)||await _restorePending(root)||await _mediaRecoveryPending(root))throw StateError('Existing or interrupted vault');
     await reservation.create(exclusive:true);
     await reservation.writeAsString('metadata-creation-approved-v3',flush:true);
     if(!await _absent(dir.path))throw StateError('Vault already present');
@@ -209,7 +224,7 @@ class MetadataConsumerVault implements FirstRunPort {
   Future<void> restoreFresh(Uint8List archive,String keyText)=>_exclusive((root) async{
     final dir=_active(root),candidate=_candidate(root),reservation=_restoreReservation(root);
     if(!await _absent(_eraseMarker(root).path)||_worker!=null||!await _absent(dir.path)||!await _absent(_reservation(root).path)||
-       await _legacyRecoveryPending(root)||await _restorePending(root))throw StateError('Existing or interrupted vault');
+       await _legacyRecoveryPending(root)||await _restorePending(root)||await _mediaRecoveryPending(root))throw StateError('Existing or interrupted vault');
     final key=RecoveryKey.parse(keyText.trim());
     MetadataStorageWorker? opened;
     try{
@@ -247,6 +262,76 @@ class MetadataConsumerVault implements FirstRunPort {
     }finally{raw.fillRange(0,raw.length,0);}
   }
 
+  /// Explicit fictional-data-only V5 restore preparation. Requires an
+  /// absent active slot and exclusive lifetime root lease. Does NOT activate
+  /// the candidate, change the app's default schema or claim restore success.
+  /// The separate device envelope is retained as recovery evidence on any
+  /// failure; no automatic key retirement/reprovision or directory deletion.
+  Future<Map<String,Object>> prepareMediaRestoreFixture(ImportedArchiveSpool imported,
+    String keyText)=>_exclusive((root) async{
+    if(const bool.fromEnvironment('dart.vm.product')||_worker!=null||
+      !await _absent(_active(root).path)||!await _absent(_eraseMarker(root).path)||
+      !await _absent(_reservation(root).path)||await _legacyRecoveryPending(root)||
+      await _restorePending(root)||await _mediaRecoveryPending(root)){
+      throw StateError('Existing or interrupted vault');
+    }
+    final spool=imported.file.absolute,receipt=imported.receipt;
+    if(spool.parent.path!=root.path||
+      await _type(spool.path)!=FileSystemEntityType.file||
+      await spool.length()!=receipt.length)throw StateError('Invalid archive spool');
+    final recovery=RecoveryKey.parse(keyText.trim());
+    try{
+      final report=await MediaRecoveryFixtureWorker.authenticateV5(spool:spool,
+        length:receipt.length,sha256:receipt.sha256,privateParent:root,recoveryKey:recovery);
+      if(report['writable']!=true)throw StateError('No writable journal in archive');
+      final operation=MetadataEditorSession.newEntryId();
+      final target=Directory(root.path+'/.navin-v5-verified-'+operation);
+      final reservation=File(target.path+'.reservation');
+      final envelopeDir=Directory(root.path+'/.navin-v5-envelope-'+operation);
+      final databasePath=target.path+'/journal.sqlite3';
+      await reservation.create(exclusive:true);
+      await reservation.writeAsString(operation,flush:true);
+      final publisher=NativeRestorePublisher();
+      await publisher.syncMediaRecoveryReservation(reservation);
+      await envelopeDir.create();
+      final coordinator=_keys(envelopeDir);
+      final raw=await coordinator.initialize(databasePath:databasePath);
+      late String vaultId;
+      Map<String,Object>? prepared;
+      try{
+        final envelope=await coordinator.readEnvelope();
+        vaultId=envelope.vaultId;
+        await publisher.syncMediaRecoveryEnvelope(envelopeDir,reservation);
+        final key=TestVaultKey.fromBytes(raw);
+        try{
+          prepared=await MediaRecoveryFixtureWorker.prepareV5(spool:spool,
+            length:receipt.length,sha256:receipt.sha256,privateParent:root,
+            operationId:operation,recoveryKey:recovery,destinationKey:key,vaultId:vaultId);
+        }finally{key.destroy();}
+      }finally{raw.fillRange(0,raw.length,0);}
+      if(prepared==null||prepared['candidatePath']!=target.path||
+        !await _absent(_active(root).path))throw StateError('Unexpected candidate');
+      // Reopen via the actual device wrapper, never the original raw DEK.
+      final envelope=await coordinator.readEnvelope();
+      if(envelope.vaultId!=vaultId)throw StateError('Envelope identity changed');
+      final unwrapped=await coordinator.unlock(databasePath:databasePath);
+      try{
+        final key=TestVaultKey.fromBytes(unwrapped);
+        try{
+          final compared=await MediaRecoveryFixtureWorker.compareV5(spool:spool,
+            length:receipt.length,sha256:receipt.sha256,privateParent:root,
+            operationId:operation,recoveryKey:recovery,destinationKey:key,vaultId:vaultId);
+          if(report.length!=compared.length||report.keys.any((k)=>report[k]!=compared[k])||
+            compared.keys.any((k)=>prepared![k]!=compared[k])){
+            throw StateError('Independent device-key verification failed');
+          }
+          return {...compared,'candidatePath':target.path,'operationId':operation,
+            'activationPending':true};
+        }finally{key.destroy();}
+      }finally{unwrapped.fillRange(0,unwrapped.length,0);}
+    }finally{recovery.destroy();}
+  });
+
   /// Called only from root navigation, with no editor or modal operation.
   Future<void> suspend()=>_exclusive((root) async{
     final current=_worker;
@@ -262,7 +347,7 @@ class MetadataConsumerVault implements FirstRunPort {
   Future<void> eraseLocalVault(Future<bool> Function(List<String>) retire)=>_exclusive((root) async{
     final current=_worker,dir=_active(root),marker=_eraseMarker(root);
     if(current==null||current.busy||current.requiresReopen||!await _absent(marker.path)||
-      await _legacyRecoveryPending(root)||!await _absent(_candidate(root).path)||!await _validLayout(dir)){
+      await _legacyRecoveryPending(root)||await _mediaRecoveryPending(root)||!await _absent(_candidate(root).path)||!await _validLayout(dir)){
       throw StateError('Vault not eligible for erase');
     }
     await _verify(current);

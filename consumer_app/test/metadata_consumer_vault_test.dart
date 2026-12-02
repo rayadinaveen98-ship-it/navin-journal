@@ -55,6 +55,17 @@ void main(){
     await expectLater(vault!.createFirstJournal(request),throwsStateError);
     expect(protector.aliases,isEmpty);
   });
+  test('V5 recovery reservation blocks fresh journal and remains after reopen',()async{
+    final marker=File(root.path+'/.navin-v5-verified-'+List.filled(32,'a').join()+'.reservation');
+    await marker.writeAsString(List.filled(32,'a').join(),flush:true);
+    expect(await vault!.inspect(),VaultPresence.recoveryPending);
+    await expectLater(vault!.createFirstJournal(request),throwsStateError);
+    expect(protector.aliases,isEmpty);
+    await vault!.close();vault=make();
+    expect(await vault!.inspect(),VaultPresence.recoveryPending);
+    expect(await marker.exists(),isTrue);
+    expect(await Directory(root.path+'/consumer-vault-v1').exists(),isFalse);
+  });
   test('second adapter cannot acquire same root',() async{
     expect(await vault!.inspect(),VaultPresence.absent);
     final second=make();
