@@ -13,9 +13,12 @@ class MediaCatalogMigration {
     db.execute('''
       CREATE TABLE media_file_manifest (
         attachment_id TEXT PRIMARY KEY NOT NULL CHECK(length(attachment_id)=32),
-        entry_id TEXT NOT NULL REFERENCES entries(id) ON DELETE RESTRICT,
+        entry_id TEXT NOT NULL,
+        live_entry_id TEXT REFERENCES entries(id) ON DELETE RESTRICT,
         manifest_json TEXT NOT NULL CHECK(length(manifest_json)<=4096),
-        retired INTEGER NOT NULL DEFAULT 0 CHECK(retired IN (0,1))
+        retired INTEGER NOT NULL DEFAULT 0 CHECK(retired IN (0,1)),
+        CHECK((retired=0 AND live_entry_id IS NOT NULL AND live_entry_id=entry_id) OR
+          (retired=1 AND live_entry_id IS NULL))
       ) STRICT
     ''');
   }
@@ -111,12 +114,14 @@ class MediaCatalogMigration {
   static void _insert(Database db,MediaFileManifest manifest){
     final json=jsonEncode(manifest.toMap());
     if(utf8.encode(json).length>4096)throw const JournalUnavailable();
-    db.execute('INSERT INTO '+_table+'(attachment_id,entry_id,manifest_json) VALUES(?,?,?)',
-      [manifest.identity.attachmentId,manifest.identity.entryId,json]);
+    db.execute('INSERT INTO '+_table+'(attachment_id,entry_id,live_entry_id,manifest_json) VALUES(?,?,?,?)',
+      [manifest.identity.attachmentId,manifest.identity.entryId,manifest.identity.entryId,json]);
   }
   static Future<List<Map<String,Object?>>> _records(Database db,EncryptedMediaStore media,
     {required bool verifyFiles})async{
-    final rows=db.select('SELECT attachment_id,entry_id,manifest_json,retired FROM '+_table+' ORDER BY attachment_id');
+    final stats=db.select('SELECT COUNT(*) AS n, COALESCE(SUM(length(CAST(manifest_json AS BLOB))),0) AS bytes FROM '+_table).single;
+    if((stats['n'] as int)>10000||(stats['bytes'] as int)>16*1024*1024)throw const JournalUnavailable();
+    final rows=db.select('SELECT attachment_id,entry_id,live_entry_id,manifest_json,retired FROM '+_table+' ORDER BY attachment_id');
     final result=<Map<String,Object?>>[];
     for(final row in rows){
       final raw=jsonDecode(row['manifest_json'] as String) as Map<String,dynamic>;
@@ -125,9 +130,10 @@ class MediaCatalogMigration {
       if(manifest.identity.attachmentId!=row['attachment_id']||
         manifest.identity.entryId!=row['entry_id'])throw const JournalUnavailable();
       if(row['retired']==0){
+        if(row['live_entry_id']!=manifest.identity.entryId)throw const JournalUnavailable();
         if(verifyFiles)await media.verify(record);
         result.add(record);
-      }
+      }else if(row['retired']!=1||row['live_entry_id']!=null){throw const JournalUnavailable();}
     }
     return result;
   }
@@ -178,6 +184,7 @@ class MediaCatalogMigration {
         db.execute('CREATE TRIGGER '+_triggerPrefix+'insert BEFORE INSERT ON '+_table+
           " BEGIN SELECT RAISE(ABORT, 'Media catalog is prepared only'); END");
         _verifySchema(db);
+        await _records(db,media,verifyFiles:false);
         injectFailure?.call('before_media_attach_commit');
         db.execute('COMMIT');
       }catch(_){try{db.execute('ROLLBACK');}catch(_){}rethrow;}

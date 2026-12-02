@@ -5,6 +5,8 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:isolate';
+import 'dart:io';
+import 'package:navin_journal_core/encrypted_media_store.dart';
 import 'dart:typed_data';
 import 'metadata_discovery_query.dart';
 import 'package:navin_journal_core/journal_vault.dart';
@@ -31,11 +33,18 @@ class MetadataStorageWorker {
   final ReceivePort _exitPort;
   final Future<void> _exited;
   bool _busy = false, _closed = false, _poisoned = false;
-  MetadataStorageWorker._(this._commands, this._exitPort, this._exited);
+  final bool mediaFixture;
+  MetadataStorageWorker._(this._commands, this._exitPort, this._exited,{required this.mediaFixture});
   bool get requiresReopen => _poisoned;
   bool get busy => _busy;
 
-  static Future<MetadataStorageWorker> open(String path, {required TestVaultKey key}) async {
+  static Future<MetadataStorageWorker> open(String path, {required TestVaultKey key}) => _open(path,key:key);
+  /// Fixture only; caller owns the exclusive vault lease and verified root.
+  static Future<MetadataStorageWorker> openMediaFixture(String path,{required TestVaultKey key,
+    required String mediaRoot,required String vaultId})=>
+    _open(path,key:key,mediaRoot:mediaRoot,vaultId:vaultId);
+  static Future<MetadataStorageWorker> _open(String path,{required TestVaultKey key,
+    String? mediaRoot,String? vaultId}) async {
     final hex = key.hex;
     final raw = Uint8List.fromList(List.generate(32,
       (i) => int.parse(hex.substring(i*2,i*2+2), radix:16)));
@@ -45,13 +54,13 @@ class MetadataStorageWorker {
     final exited = exit.first.then<void>((_) {});
     Isolate? isolate;
     try {
-      isolate = await Isolate.spawn(_metadataLoop, [ready.sendPort,path,material],
+      isolate = await Isolate.spawn(_metadataLoop, [ready.sendPort,path,material,mediaRoot,vaultId],
         onExit:exit.sendPort, errorsAreFatal:true);
       final result = await Future.any<Object?>([
         ready.first, exited.then<Object?>((_) => null),
       ]).timeout(const Duration(seconds:60));
       if (result is! SendPort) throw const MetadataWorkerUnavailable();
-      return MetadataStorageWorker._(result,exit,exited);
+      return MetadataStorageWorker._(result,exit,exited,mediaFixture:mediaRoot!=null);
     } catch (_) {
       // Startup performs reads only, not migration or mutation.
       isolate?.kill(priority:Isolate.immediate);
@@ -101,12 +110,22 @@ class MetadataStorageWorker {
   }
   Future<void> attachMedia({required String id,required String entryId,required int expectedVersion,
     required String name,required String mime,required Uint8List bytes}) async{
+    if(mediaFixture)throw const MetadataWorkerUnavailable();
     await _call('attach_media',{'id':id,'entryId':entryId,'expectedVersion':expectedVersion,
       'name':name,'mime':mime,'bytes':TransferableTypedData.fromList([bytes])});
   }
   Future<Uint8List> readMedia(String entryId,String id) async {
+    if(mediaFixture)throw const MetadataWorkerUnavailable();
     final result=await _call('read_media',{'entryId':entryId,'id':id});
     return (result as TransferableTypedData).materialize().asUint8List();
+  }
+  Future<void> attachPublishedFixture(Map<String,Object?> manifest,int expectedVersion) async{
+    if(!mediaFixture)throw const MetadataWorkerUnavailable();
+    await _call('attach_published',{'manifest':Map<String,Object?>.of(manifest),'expectedVersion':expectedVersion});
+  }
+  Future<List<String>> mediaInventoryFixture() async{
+    if(!mediaFixture)throw const MetadataWorkerUnavailable();
+    return List<String>.from(await _call('media_inventory',{}) as List);
   }
   Future<int> edit(Map<String,Object?> fields) async =>
     await _call('edit',fields) as int;
@@ -129,6 +148,7 @@ class MetadataStorageWorker {
     await _call('reorder',{'expectedOrder':expectedOrder,'newOrder':newOrder});
   }
   Future<Uint8List> exportV4(RecoveryKey recoveryKey) async {
+    if(mediaFixture)throw const MetadataWorkerUnavailable();
     final bytes = recoveryKey.snapshot();
     try {
       final value = await _call('export',{'key':TransferableTypedData.fromList([bytes])});
@@ -151,13 +171,26 @@ Future<void> _metadataLoop(List<Object?> init) async {
   final ready = init[0] as SendPort;
   final raw = (init[2] as TransferableTypedData).materialize().asUint8List();
   TestVaultKey? key;
+  MediaVaultKeys? mediaKeys;
   ReceivePort? commands;
   try {
     final ownedKey = TestVaultKey.fromBytes(raw);
     key = ownedKey;
+    final mediaRoot=init[3] as String?;
+    EncryptedMediaStore? media;
+    if(mediaRoot!=null){
+      final derived=await MediaVaultKeys.derive(raw,init[4] as String);
+      mediaKeys=derived;media=EncryptedMediaStore(root:Directory(mediaRoot),keys:derived);
+    }
     raw.fillRange(0,raw.length,0);
-    final store = MetadataFixtureStore(path:init[1] as String,key:ownedKey);
-    await store.read(); // Existing prepared database only.
+    final store = MetadataFixtureStore(path:init[1] as String,key:ownedKey,mediaFixture:media);
+    final projection=await store.readProjection();
+    if(media!=null){
+      final names=(await media.inventory()).toSet();
+      for(final record in projection['attachments'] as List){
+        if(!names.contains((record['id'] as String)+'.njm'))throw const JournalUnavailable();
+      }
+    }
     final port = ReceivePort();
     commands = port;
     ready.send(port.sendPort);
@@ -178,7 +211,7 @@ Future<void> _metadataLoop(List<Object?> init) async {
       }
     }
   } catch (_) { ready.send(null); }
-  finally { raw.fillRange(0,raw.length,0); key?.destroy(); commands?.close(); }
+  finally { raw.fillRange(0,raw.length,0); key?.destroy(); mediaKeys?.destroy(); commands?.close(); }
 }
 
 Future<Object?> _dispatchMetadata(MetadataFixtureStore s,String action,Map<String,Object?> d) async {
@@ -190,7 +223,7 @@ Future<Object?> _dispatchMetadata(MetadataFixtureStore s,String action,Map<Strin
   ];
   switch (action) {
     case 'catalog':
-      final state = await s.read();
+      final state = await s.readProjection();
       final entries = state['entries'] as List;
       final versions = {for (final e in entries) e['id']:e['version']};
       return {'journals':state['journals'],'journalPresentation':state['journalPresentation'],
@@ -202,13 +235,13 @@ Future<Object?> _dispatchMetadata(MetadataFixtureStore s,String action,Map<Strin
               Map<String,dynamic>.from(a as Map)..remove('spans'),
         ]};
     case 'discover':
-      return queryMetadataDiscovery(await s.read(),query:d['query'] as String? ?? '',
+      return queryMetadataDiscovery(await s.readProjection(),query:d['query'] as String? ?? '',
         journalId:d['journalId'] as String?,mood:d['mood'] as String?,tag:d['tag'] as String?,
         favoritesOnly:d['favoritesOnly']==true,fromMs:d['fromMs'] as int?,beforeMs:d['beforeMs'] as int?,
         anniversaryMonth:d['anniversaryMonth'] as int?,anniversaryDay:d['anniversaryDay'] as int?,
         beforeYear:d['beforeYear'] as int?,offset:d['offset'] as int? ?? 0,limit:d['limit'] as int? ?? 30);
     case 'entry':
-      final state = await s.read();
+      final state = await s.readProjection();
       final id = str('entryId');
       final entry = (state['entries'] as List).singleWhere((e)=>e['id']==id);
       return {'entry':entry,'revisions':(state['revisions'] as List).where((r)=>r['entryId']==id).toList(),
@@ -230,7 +263,12 @@ Future<Object?> _dispatchMetadata(MetadataFixtureStore s,String action,Map<Strin
       try{await s.attachMedia(id:str('id'),entryId:str('entryId'),expectedVersion:number('expectedVersion'),
         name:str('name'),mime:str('mime'),bytes:bytes);return null;}
       finally{bytes.fillRange(0,bytes.length,0);}
+    case 'attach_published':
+      await s.attachPublished(record:Map<String,Object?>.from(d['manifest'] as Map),expectedVersion:number('expectedVersion'));return null;
+    case 'media_inventory':
+      return s.mediaInventory();
     case 'read_media':
+      if(s.mediaFixture!=null)throw const JournalUnavailable();
       final state=await s.read();
       final entry=(state['entries'] as List).singleWhere((e)=>e['id']==str('entryId'));
       final journal=(state['journals'] as List).singleWhere((j)=>j['id']==entry['journalId']);

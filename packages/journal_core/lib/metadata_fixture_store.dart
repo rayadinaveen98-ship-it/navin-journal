@@ -7,13 +7,38 @@ class MetadataFixtureStore {
   final String path;
   final TestVaultKey key;
   final void Function(String checkpoint)? injectFailure;
-  MetadataFixtureStore({required this.path, required this.key, this.injectFailure});
+  final EncryptedMediaStore? mediaFixture;
+  MetadataFixtureStore({required this.path, required this.key, this.injectFailure,this.mediaFixture});
 
   Future<Map<String,dynamic>> read() =>
     MetadataMigration.inspectFixture(path:path,key:key);
 
-  Future<Uint8List> exportV4(RecoveryKey recoveryKey) async =>
-    ProductArchiveV4Codec().export(recoveryKey:recoveryKey,snapshot:await read());
+  /// Worker projection only, deliberately not a complete archive.
+  Future<Map<String,dynamic>> readProjection() async{
+    final media=mediaFixture;
+    if(media==null)return read();
+    final inspection=await MediaCatalogMigration.inspectFixture(path:path,key:key,
+      media:media,verifyFiles:false);
+    return {...inspection.textMetadata,'format':'NJR-MEDIA-FIXTURE-PROJECTION-1',
+      'attachments':[for(final m in inspection.manifests)
+        {'id':m['attachmentId'],'entryId':m['entryId'],'name':m['name'],'mime':m['mime'],
+         'length':m['length'],'sha256':m['cipherSha256'],'storage':'encrypted-file-v1'}]};
+  }
+  Future<Uint8List> exportV4(RecoveryKey recoveryKey) async {
+    if(mediaFixture!=null)throw const JournalUnavailable();
+    return ProductArchiveV4Codec().export(recoveryKey:recoveryKey,snapshot:await read());
+  }
+  Future<void> attachPublished({required Map<String,Object?> record,required int expectedVersion}){
+    final media=mediaFixture;
+    if(media==null)throw const JournalUnavailable();
+    return MediaCatalogMigration.attachPublishedFixture(path:path,key:key,media:media,
+      record:record,expectedVersion:expectedVersion,injectFailure:injectFailure);
+  }
+  Future<List<String>> mediaInventory(){
+    final media=mediaFixture;
+    if(media==null)throw const JournalUnavailable();
+    return media.inventory();
+  }
 
   static Map<String,dynamic> _capture(Database db) => MetadataMigration._prepared(
     db,MetadataMigration._base(db,DateTime.now().toUtc().toIso8601String()));
@@ -28,7 +53,9 @@ class MetadataFixtureStore {
     try {
       db.execute('BEGIN IMMEDIATE');
       try {
-        MetadataMigration._verify(db,MetadataMigration.preparedVersion);
+        final media=mediaFixture;
+        if(media==null){MetadataMigration._verify(db,MetadataMigration.preparedVersion);}
+        else{MediaCatalogMigration._verifySchema(db);await MediaCatalogMigration._records(db,media,verifyFiles:false);}
         final before=_capture(db);
         await _validate(before);
         // Triggers are removed and recreated inside this SAME write
@@ -38,11 +65,18 @@ class MetadataFixtureStore {
             db.execute('DROP TRIGGER prepared_freeze_'+table+'_'+op);
           }
         }
+        if(media!=null)db.execute('DROP TRIGGER '+MediaCatalogMigration._triggerPrefix+'update');
         final result=operation(db,before);
         injectFailure?.call('after_metadata_mutation');
         await _validate(_capture(db));
         MetadataMigration._freeze(db);
-        MetadataMigration._verify(db,MetadataMigration.preparedVersion);
+        if(media==null){MetadataMigration._verify(db,MetadataMigration.preparedVersion);}
+        else{
+          db.execute('CREATE TRIGGER '+MediaCatalogMigration._triggerPrefix+'update BEFORE UPDATE ON '+MediaCatalogMigration._table+
+            " BEGIN SELECT RAISE(ABORT, 'Media catalog is prepared only'); END");
+          MediaCatalogMigration._verifySchema(db);
+          await MediaCatalogMigration._records(db,media,verifyFiles:false);
+        }
         injectFailure?.call('before_metadata_mutation_commit');
         db.execute('COMMIT');
         return result;
@@ -317,6 +351,9 @@ class MetadataFixtureStore {
     if(db.select('SELECT operation_id FROM conflict_copy_receipts WHERE source_entry_id=? OR copy_entry_id=?',[id,id]).isNotEmpty){
       throw const JournalConflict();
     }
+    if(db.userVersion==MediaCatalogMigration.version){
+      db.execute('UPDATE '+MediaCatalogMigration._table+' SET retired=1,live_entry_id=NULL WHERE entry_id=? AND retired=0',[id]);
+    }
     db.execute('DELETE FROM entry_annotations WHERE entry_id=?',[id]);
     db.execute('DELETE FROM attachments WHERE entry_id=?',[id]);
     db.execute('DELETE FROM revisions WHERE entry_id=?',[id]);
@@ -363,7 +400,15 @@ class MetadataFixtureStore {
       final row=_entryRow(db,entryId,expectedVersion);
       if(row['deleted_at_ms']!=null)throw const JournalConflict();
       _writable(db,row['journal_id'] as String);
-      db.execute('DELETE FROM attachments WHERE id=? AND entry_id=? AND sha256=?',[id,entryId,expectedDigest]);
+      if(mediaFixture==null){
+        db.execute('DELETE FROM attachments WHERE id=? AND entry_id=? AND sha256=?',[id,entryId,expectedDigest]);
+      }else{
+        final rows=db.select('SELECT manifest_json FROM '+MediaCatalogMigration._table+' WHERE attachment_id=? AND entry_id=? AND retired=0',[id,entryId]);
+        if(rows.length!=1)throw const JournalConflict();
+        final manifest=jsonDecode(rows.single['manifest_json'] as String) as Map;
+        if(manifest['cipherSha256']!=expectedDigest)throw const JournalConflict();
+        db.execute('UPDATE '+MediaCatalogMigration._table+' SET retired=1,live_entry_id=NULL WHERE attachment_id=? AND entry_id=? AND retired=0',[id,entryId]);
+      }
       if(db.updatedRows!=1)throw const JournalConflict();
     });
 
@@ -372,6 +417,7 @@ class MetadataFixtureStore {
   Future<void> attachMedia({required String id,required String entryId,
     required int expectedVersion,required String name,required String mime,
     required Uint8List bytes}) async {
+    if(mediaFixture!=null)throw const JournalUnavailable();
     _checkId(id);
     const allowed={'image/jpeg','image/png','audio/mpeg','audio/mp4','audio/wav','audio/x-wav','audio/ogg','audio/aac'};
     if(!allowed.contains(mime)||bytes.isEmpty||bytes.length>ProductSnapshotCodec.maxMediaBytes||
