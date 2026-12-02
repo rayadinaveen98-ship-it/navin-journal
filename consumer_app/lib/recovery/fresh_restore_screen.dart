@@ -3,10 +3,14 @@ import 'package:flutter/material.dart';
 import '../design/journal_components.dart';
 import '../design/journal_theme.dart';
 import 'backup_service.dart';
+import 'archive_spool_fixture.dart';
 
 /// Fresh installation only. No active-vault import/merge/reset.
 class FreshRestoreScreen extends StatefulWidget {
-  const FreshRestoreScreen({super.key, required this.restore, required this.documents});
+  const FreshRestoreScreen({super.key, required this.restore, required this.documents,
+    this.restoreSpool,this.spool});
+  final Future<void> Function(ImportedArchiveSpool,String)? restoreSpool;
+  final ArchiveSpoolFixture? spool;
   final Future<void> Function(Uint8List,String) restore;
   final BackupDocuments documents;
   @override State<FreshRestoreScreen> createState() => _FreshRestoreScreenState();
@@ -28,14 +32,16 @@ class _FreshRestoreScreenState extends State<FreshRestoreScreen> {
     setState(() { _busy = true; _message = null; });
     Uint8List? bytes;
     try {
-      bytes = await widget.documents.read();
-      if (bytes == null) {
+      final selected=widget.spool!=null?await widget.spool!.import():null;
+      if(widget.spool==null)bytes=await widget.documents.read();
+      if (selected==null&&bytes == null) {
         if (mounted) setState(() => _message = 'Selection cancelled.');
         return;
       }
       if (!mounted) return;
       setState(() => _attempted = true);
-      await widget.restore(bytes, _key.text.trim());
+      if(selected!=null){await widget.restoreSpool!(selected,_key.text.trim());}
+      else{await widget.restore(bytes!,_key.text.trim());}
       if (mounted) {
         _key.clear();
         setState(() => _busy = false);

@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:typed_data';
+import 'package:navin_journal_core/native_restore_publisher.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:navin_journal_consumer/data/metadata_consumer_vault.dart';
 import 'package:navin_journal_consumer/first_run/first_run_controller.dart';
@@ -87,6 +88,21 @@ void main(){
     expect(vault!.worker.mediaFixture,isFalse);
     expect(await File(root.path+'/consumer-vault-v1/ready-v3').exists(),isTrue);
     expect(await Directory(root.path+'/consumer-vault-v1/media').exists(),isFalse);
+  });
+  test('activation cannot replace an existing active slot',()async{
+    await vault!.createFirstJournal(request);
+    const op='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    final reservation=File(root.path+'/.navin-v5-verified-'+op+'.reservation');
+    await reservation.writeAsString(op,flush:true);
+    final envelope=await Directory(root.path+'/.navin-v5-envelope-'+op).create();
+    await File(envelope.path+'/envelope.json').writeAsString('fixture',flush:true);
+    final candidate=await Directory(root.path+'/.navin-v5-verified-'+op).create();
+    final active=Directory(root.path+'/consumer-vault-v1');
+    await expectLater(NativeRestorePublisher().activateMediaCandidate(candidate:candidate,
+      envelope:envelope,activeDestination:active,reservation:reservation),
+      throwsA(isA<NativeRestorePublicationUnavailable>()));
+    expect(await File(active.path+'/ready-v3').readAsString(),'3');
+    expect(await reservation.exists(),isTrue);
   });
   test('second adapter cannot acquire same root',() async{
     expect(await vault!.inspect(),VaultPresence.absent);

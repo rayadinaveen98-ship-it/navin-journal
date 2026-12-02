@@ -63,6 +63,17 @@ class MediaQaBackupService implements JournalBackupService{
     try{
       final imported=await spool.import();
       if(imported==null)return null;
+      if(!await imported.isV5()){
+        final bytes=await imported.readLegacy();
+        try{
+          final legacyReport=await MetadataRecoveryWorker.authenticate(bytes,key);
+          await imported.file.delete();
+          return ArchiveCheck(journals:legacyReport.journals,entries:legacyReport.entries,
+            revisions:legacyReport.revisions,attachments:legacyReport.attachments,
+            restorationTested:false,authenticatedFormat:legacyReport.format,
+            unknownProvenance:legacyReport.unknownProvenance);
+        }finally{bytes.fillRange(0,bytes.length,0);}
+      }
       final root=await legacy.privateRoot();
       final report=await MediaRecoveryFixtureWorker.authenticateV5(spool:imported.file,
         length:imported.receipt.length,sha256:imported.receipt.sha256,

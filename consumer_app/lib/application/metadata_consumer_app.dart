@@ -104,7 +104,9 @@ class _MetadataConsumerAppState extends State<MetadataConsumerApp>{
         destination:(_)=>_transition?const Scaffold(body:Center(child:CircularProgressIndicator())):
         !_privacy.allowed?MetadataLockedScreen(privacy:_privacy):
         FirstRunGate(controller:_controller,allowPersonalization:true,allowAppearance:false,animateWelcomeMark:false,
-        restorePage:(_)=>FreshRestoreScreen(restore:_vault.restoreFresh,documents:AndroidBackupDocuments()),
+        restorePage:(_)=>FreshRestoreScreen(restore:_vault.restoreFresh,documents:AndroidBackupDocuments(),
+          spool:_vault.mediaQa?ArchiveSpoolFixture(privateRoot:AndroidBackupDocuments().privateRoot):null,
+          restoreSpool:_vault.mediaQa?_vault.restoreMediaSpool:null),
         home:(context)=>MetadataConsumerHome(worker:_vault.worker,preferences:_preferences,openPrivacy:_openPrivacy,
           openBackup:(ctx) async {await Navigator.push(ctx,MaterialPageRoute(builder:(_)=>BackupScreen(
             service:_vault.worker.mediaFixture?MediaQaBackupService(_vault.worker,

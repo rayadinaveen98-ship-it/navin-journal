@@ -35,6 +35,13 @@ class MediaRecoveryFixtureWorker {
     _run('compare',spool,length,sha256,privateParent,recoveryKey,
       operationId:operationId,destinationKey:destinationKey,vaultId:vaultId);
 
+  static Future<Map<String,Object>> compareActivatedV5({required File spool,
+    required int length,required String sha256,required Directory privateParent,
+    required String operationId,required RecoveryKey recoveryKey,
+    required TestVaultKey destinationKey,required String vaultId})=>
+    _run('compare_active',spool,length,sha256,privateParent,recoveryKey,
+      operationId:operationId,destinationKey:destinationKey,vaultId:vaultId);
+
   static Future<Map<String,Object>> _run(String action,File spool,int length,
     String digest,Directory parent,RecoveryKey recoveryKey,{String? operationId,
     TestVaultKey? destinationKey,String? vaultId})async{
@@ -129,6 +136,17 @@ Future<Map<String,Object>> _task(String action,String path,int length,String dig
         await marker.readAsString()!=NativeRestorePublisher.mediaCandidateContents){
         throw const ArchiveRejected();
       }
+    }
+    if(action=='compare_active'){
+      final active=Directory(parent+'/consumer-vault-v1');
+      final ready=File(active.path+'/ready-v4');
+      if(await FileSystemEntity.type(target.path,followLinks:false)!=FileSystemEntityType.notFound||
+        await FileSystemEntity.type(active.path,followLinks:false)!=FileSystemEntityType.directory||
+        await FileSystemEntity.type(ready.path,followLinks:false)!=FileSystemEntityType.file||
+        await ready.length()!=1||await ready.readAsString()!='4'){
+        throw const ArchiveRejected();
+      }
+      return await compare(active);
     }
     if(action=='compare'){
       await checkMarker();

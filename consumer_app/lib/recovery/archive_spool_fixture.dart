@@ -3,6 +3,8 @@
 library;
 
 import 'dart:io';
+import 'dart:typed_data';
+import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:navin_journal_core/journal_vault.dart';
 import 'package:navin_journal_editor/metadata_editor_session.dart';
@@ -31,6 +33,29 @@ class ImportedArchiveSpool {
   ImportedArchiveSpool._(this.file,this.receipt);
   final File file;
   final ArchiveSpoolReceipt receipt;
+  Future<bool> isV5()async{
+    if(await FileSystemEntity.type(file.path,followLinks:false)!=FileSystemEntityType.file||
+      await file.length()!=receipt.length)throw const ArchiveRejected();
+    final handle=await file.open();
+    try{
+      final prefix=await handle.read(9);
+      return ascii.decode(prefix,allowInvalid:true)=='NJRARC005';
+    }finally{await handle.close();}
+  }
+  /// Only bounded legacy JSON can enter the old authenticated codec.
+  /// A failed V5 authentication never calls this function.
+  Future<Uint8List> readLegacy()async{
+    if(await isV5()||receipt.length>12*1024*1024)throw const ArchiveRejected();
+    final handle=await file.open();
+    try{
+      final bytes=await handle.read(receipt.length);
+      if(bytes.length!=receipt.length||(await handle.read(1)).isNotEmpty||
+        bytes.isEmpty||bytes.first!=123){
+        bytes.fillRange(0,bytes.length,0);throw const ArchiveRejected();
+      }
+      return bytes;
+    }finally{await handle.close();}
+  }
 }
 
 class ArchiveSpoolFixture {

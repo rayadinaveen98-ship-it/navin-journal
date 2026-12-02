@@ -304,6 +304,86 @@ class NativeRestorePublisher {
     _sync(envelope.parent.path,directory:true);
   }
 
+  /// Explicit fresh-install QA activation. Caller owns root lease and
+  /// independently verified destination key + archive. Reservation blocks
+  /// startup until post-publication verification; never overwrite active.
+  Future<void> activateMediaCandidate({required Directory candidate,
+    required Directory envelope,required Directory activeDestination,
+    required File reservation,void Function(String)? injectFailure})async{
+    await syncMediaRecoveryEnvelope(envelope,reservation);
+    final root=reservation.parent.absolute.path,op=await reservation.readAsString();
+    final source=candidate.absolute.path,target=activeDestination.absolute.path;
+    if(source!=root+Platform.pathSeparator+'.navin-v5-verified-'+op||
+      target!=root+Platform.pathSeparator+'consumer-vault-v1'||
+      await FileSystemEntity.type(source,followLinks:false)!=FileSystemEntityType.directory||
+      await FileSystemEntity.type(target,followLinks:false)!=FileSystemEntityType.notFound){
+      throw const NativeRestorePublicationUnavailable();
+    }
+    final media=Directory(source+'/media'),db=File(source+'/journal.sqlite3');
+    final marker=File(source+'/'+mediaCandidateMarker);
+    final children=await candidate.list(followLinks:false).toList();
+    if(children.length!=3||children.any((e)=>e.path!=media.path&&e.path!=db.path&&e.path!=marker.path)||
+      await FileSystemEntity.type(media.path,followLinks:false)!=FileSystemEntityType.directory||
+      await FileSystemEntity.type(db.path,followLinks:false)!=FileSystemEntityType.file||
+      await FileSystemEntity.type(marker.path,followLinks:false)!=FileSystemEntityType.file||
+      await marker.length()!=mediaCandidateContents.length||
+      await marker.readAsString()!=mediaCandidateContents){
+      throw const NativeRestorePublicationUnavailable();
+    }
+    // Copy wrapped ciphertext only; keep original envelope as recovery
+    // evidence until the activated vault has been reopened and compared.
+    final wrapped=await File(envelope.path+'/envelope.json').readAsBytes();
+    final copied=File(source+'/envelope.json');
+    await copied.create(exclusive:true);
+    await copied.writeAsBytes(wrapped,flush:true);
+    final ready=File(source+'/ready-v4');
+    await ready.create(exclusive:true);await ready.writeAsString('4',flush:true);
+    await marker.delete();
+    await for(final file in media.list(followLinks:false)){
+      if(!RegExp(r'^[0-9a-f]{32}\.njm$').hasMatch(file.uri.pathSegments.last)||
+        await FileSystemEntity.type(file.path,followLinks:false)!=FileSystemEntityType.file){
+        throw const NativeRestorePublicationUnavailable();
+      }
+      _sync(file.path);
+    }
+    _sync(media.path,directory:true);_sync(db.path);_sync(copied.path);_sync(ready.path);
+    _sync(source,directory:true);_sync(root,directory:true);
+    injectFailure?.call('before_v5_active_rename');
+    final from=source.toNativeUtf8(),to=target.toNativeUtf8();
+    try{
+      if(_rename(_atFdcwd,from,_atFdcwd,to,_renameNoreplace)!=0){
+        throw const NativeRestorePublicationUnavailable();
+      }
+    }finally{calloc.free(from);calloc.free(to);}
+    injectFailure?.call('after_v5_active_rename');
+    _sync(root,directory:true);
+  }
+
+  /// Finalize only after independently reopening active vault and comparing
+  /// archive. Remove exact redundant envelope (not its alias), reservation
+  /// last. Interrupted cleanup stays blocked; no automatic adoption.
+  Future<void> finishMediaActivation({required Directory active,required Directory envelope,
+    required File reservation})async{
+    await syncMediaRecoveryEnvelope(envelope,reservation);
+    final root=reservation.parent.absolute.path,op=await reservation.readAsString();
+    if(active.absolute.path!=root+'/consumer-vault-v1'||
+      await FileSystemEntity.type(root+'/.navin-v5-verified-'+op,followLinks:false)!=FileSystemEntityType.notFound||
+      await FileSystemEntity.type(active.path+'/ready-v4',followLinks:false)!=FileSystemEntityType.file||
+      await File(active.path+'/ready-v4').length()!=1||
+      await File(active.path+'/ready-v4').readAsString()!='4'){
+      throw const NativeRestorePublicationUnavailable();
+    }
+    final existing=File(active.path+'/envelope.json'),redundant=File(envelope.path+'/envelope.json');
+    if(await FileSystemEntity.type(existing.path,followLinks:false)!=FileSystemEntityType.file||
+      await existing.length()!=await redundant.length()||
+      await existing.readAsString()!=await redundant.readAsString()){
+      throw const NativeRestorePublicationUnavailable();
+    }
+    await redundant.delete();_sync(envelope.path,directory:true);
+    await envelope.delete();_sync(root,directory:true);
+    await reservation.delete();_sync(root,directory:true);
+  }
+
   /// Publish only a reserved NON-ACTIVE fixture candidate. Caller has
   /// independently verified its contents and owns the exclusive lease.
   static const mediaCandidateMarker='.navin-v5-verified-candidate';

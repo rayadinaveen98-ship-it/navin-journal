@@ -303,8 +303,8 @@ class MetadataConsumerVault implements FirstRunPort {
   /// The separate device envelope is retained as recovery evidence on any
   /// failure; no automatic key retirement/reprovision or directory deletion.
   Future<Map<String,Object>> prepareMediaRestoreFixture(ImportedArchiveSpool imported,
-    String keyText)=>_exclusive((root) async{
-    if(const bool.fromEnvironment('dart.vm.product')||_worker!=null||
+    String keyText,{bool activate=false})=>_exclusive((root) async{
+    if(const bool.fromEnvironment('dart.vm.product')||(activate&&!mediaQa)||_worker!=null||
       !await _absent(_active(root).path)||!await _absent(_eraseMarker(root).path)||
       !await _absent(_reservation(root).path)||await _legacyRecoveryPending(root)||
       await _restorePending(root)||await _mediaRecoveryPending(root)){
@@ -360,12 +360,56 @@ class MetadataConsumerVault implements FirstRunPort {
             compared.keys.any((k)=>prepared![k]!=compared[k])){
             throw StateError('Independent device-key verification failed');
           }
-          return {...compared,'candidatePath':target.path,'operationId':operation,
+          if(!activate)return {...compared,'candidatePath':target.path,'operationId':operation,
             'activationPending':true};
+          // All candidate handles closed. No activation for existing vaults.
+          final active=_active(root);
+          await publisher.activateMediaCandidate(candidate:target,envelope:envelopeDir,
+            activeDestination:active,reservation:reservation);
+          if(!await _validLayout(active))throw StateError('Unexpected active layout');
+          final activeEnvelope=await _keys(active).readEnvelope();
+          if(activeEnvelope.vaultId!=vaultId)throw StateError('Active envelope mismatch');
+          final activeRaw=await _keys(active).unlock(databasePath:_db(active));
+          try{
+            final activeKey=TestVaultKey.fromBytes(activeRaw);
+            try{
+              final verified=await MediaRecoveryFixtureWorker.compareActivatedV5(spool:spool,
+                length:receipt.length,sha256:receipt.sha256,privateParent:root,
+                operationId:operation,recoveryKey:recovery,destinationKey:activeKey,vaultId:vaultId);
+              if(verified.length!=compared.length||verified.keys.any((k)=>verified[k]!=compared[k])){
+                throw StateError('Active archive comparison failed');
+              }
+            }finally{activeKey.destroy();}
+          }finally{activeRaw.fillRange(0,activeRaw.length,0);}
+          MetadataStorageWorker? opened;
+          try{
+            opened=await _open(active);
+            await _verify(opened);
+            await publisher.finishMediaActivation(active:active,envelope:envelopeDir,reservation:reservation);
+            if(await _mediaRecoveryPending(root))throw StateError('Recovery cleanup not confirmed');
+            _worker=opened;opened=null;
+            return {...compared,'activationPending':false};
+          }finally{await opened?.close();}
         }finally{key.destroy();}
       }finally{unwrapped.fillRange(0,unwrapped.length,0);}
     }finally{recovery.destroy();}
   });
+
+  /// Explicit format dispatch from one picked ciphertext spool. V5
+  /// authentication failure is NEVER retried as legacy. Legacy archives
+  /// keep their established schema3 restore path and original 2 MiB limit.
+  Future<void> restoreMediaSpool(ImportedArchiveSpool imported,String keyText)async{
+    if(!mediaQa)throw StateError('Media QA disabled');
+    if(await imported.isV5()){
+      await prepareMediaRestoreFixture(imported,keyText,activate:true);
+    }else{
+      final bytes=await imported.readLegacy();
+      try{await restoreFresh(bytes,keyText);}
+      finally{bytes.fillRange(0,bytes.length,0);}
+    }
+    // Successful activation is independent of disposable ciphertext cleanup.
+    try{await imported.file.delete();}catch(_){}
+  }
 
   /// Called only from root navigation, with no editor or modal operation.
   Future<void> suspend()=>_exclusive((root) async{
