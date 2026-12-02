@@ -168,7 +168,7 @@ revoke all on function public.nj_backup_history(text,text,integer) from public,a
 grant execute on function public.nj_backup_history(text,text,integer) to service_role;
 -- Service-only exact descriptor lookup; reserved readbacks permitted.
 create function public.nj_backup_get(p_uid text,p_vault text,p_epoch integer,p_point text,p_digest text)
-returns jsonb language plpgsql security invoker set search_path='' as $
+returns jsonb language plpgsql security invoker set search_path='' as $$
 declare v public.nj_cloud_vault%rowtype; b nj_cloud_private.backup_point%rowtype;
 begin
   select * into v from public.nj_cloud_vault where vault_id=p_vault for update;
