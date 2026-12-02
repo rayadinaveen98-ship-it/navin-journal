@@ -59,3 +59,5 @@ R05-D2a (2026-12-02): fixture worker bounded stream import/read handshake, live 
 R05-D2b-1 (2026-12-02): verified seekable media reader, pinned encrypted record digests, single worker session and range RPC staged; two tests authored, not run. Next D2b-2 Android decoder and player adapter. No active app change/CI.
 
 R05-D2b-2 (2026-12-02): isolated Android range decoder/player and Flutter fixture adapter staged; downsampled image preview, seekable foreground audio, lifecycle close, no plaintext file. Actual native compilation/device tests pending; no active UI or 50 MiB activation. Next R05-E streaming backup/restore. No CI.
+
+R05-E1 (2026-12-02): isolated V5 encrypted streaming archive codec staged; authenticated metadata, per-file streaming media, footer/EOF completeness, retained retired identities and bounded catalog. Three tests authored, not run. Next E2 real catalog export/restore staging and large-file tests, then SAF/host integration. V2/V3/V4 unchanged; active app still 2 MiB. No CI.
