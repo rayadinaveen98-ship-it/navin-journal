@@ -7,7 +7,6 @@ import '../first_run/first_run_gate.dart';
 import '../settings/local_preferences.dart';
 import '../settings/metadata_privacy.dart';
 import '../settings/deletion_confirmation.dart';
-import '../design/journal_components.dart';
 import '../recovery/backup_service.dart';
 import '../recovery/backup_screen.dart';
 import '../recovery/fresh_restore_screen.dart';
@@ -25,11 +24,22 @@ class _MetadataConsumerAppState extends State<MetadataConsumerApp>{
   late final _controller=FirstRunController(_vault);
   final _preferences=PreferencesController(AndroidPreferencesPort());
   final _privacy=StartupPrivacy(AndroidPrivacyPort());
-  bool _transition=false;
+  bool _transition=false,_privacyDialogOpen=false;
+  final _messenger=GlobalKey<ScaffoldMessengerState>();
+  void _report(String text){
+    WidgetsBinding.instance.addPostFrameCallback((_){
+      if(mounted)_messenger.currentState?.showSnackBar(SnackBar(content:Text(text)));
+    });
+  }
   @override void initState(){super.initState();unawaited(_preferences.reload());unawaited(_privacy.load());}
 
   Future<void> _openPrivacy(BuildContext context) async {
-    if(_transition||_vault.worker.busy||_vault.worker.requiresReopen)return;
+    if(_transition||_privacyDialogOpen||_privacy.busy||_vault.worker.busy||_vault.worker.requiresReopen||
+      ModalRoute.of(context)?.isCurrent!=true)return;
+    _privacyDialogOpen=true;
+    try{await _privacyFlow(context);}finally{_privacyDialogOpen=false;}
+  }
+  Future<void> _privacyFlow(BuildContext context) async {
     final action=await showDialog<String>(context:context,builder:(ctx)=>SimpleDialog(
       title:const Text('Privacy and local data'),children:[
         SimpleDialogOption(onPressed:()=>Navigator.pop(ctx,'toggle'),
@@ -61,11 +71,12 @@ class _MetadataConsumerAppState extends State<MetadataConsumerApp>{
         _privacy.lock();
       }else if(action=='erase'){
         await _vault.eraseLocalVault(_privacy.port.retireKeys);
-
+        _report('Local journal records removed. Exported backups were not changed.');
       }
     }catch(_){
       // FirstRunGate reinspects durable state, including incomplete erase.
       // Do not report success. Durable state decides the next screen.
+      _report('Privacy operation not confirmed. Check the journal state before retrying.');
     }finally{
       if(action=='erase'){try{await _privacy.port.cancelErase();}catch(_){}}
       if(mounted)setState(()=>_transition=false);
@@ -79,7 +90,7 @@ class _MetadataConsumerAppState extends State<MetadataConsumerApp>{
     super.dispose();
   }
   @override Widget build(BuildContext context)=>ListenableBuilder(listenable:Listenable.merge([_preferences,_privacy]),builder:(context,_)=>
-    MaterialApp(title:'Navin Journal',debugShowCheckedModeBanner:false,
+    MaterialApp(title:'Navin Journal',debugShowCheckedModeBanner:false,scaffoldMessengerKey:_messenger,
       theme:JournalTheme.light(readingSize:_preferences.value.textSize),
       darkTheme:JournalTheme.dark(readingSize:_preferences.value.textSize),
       themeMode:_preferences.value.appearance,

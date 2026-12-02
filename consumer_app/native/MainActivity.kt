@@ -10,6 +10,7 @@ import android.media.MediaDataSource
 import android.media.MediaPlayer
 import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
+import android.os.SystemClock
 import android.os.Handler
 import android.os.Looper
 import android.view.WindowManager
@@ -39,12 +40,14 @@ class MainActivity : FlutterActivity() {
     private val privacyRequest = 8305
     // In-process, single-use erase authorization. Never persist approval.
     private var eraseAuthorized = false
+    private var eraseDeadline = 0L
     private fun privacyPrefs() = getSharedPreferences("journal_privacy_v1", MODE_PRIVATE)
     private fun beginCredential(action: String, reply: MethodChannel.Result) {
         if (pendingPrivacy != null || pendingDocument != null) {
             reply.error("BUSY", "Another operation is active", null); return
         }
         eraseAuthorized = false
+        eraseDeadline = 0L
         val manager = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
         if (!manager.isDeviceSecure) {
             reply.error("NO_CREDENTIAL", "Set a device screen lock first", null); return
@@ -72,7 +75,10 @@ class MainActivity : FlutterActivity() {
                 reply.error("PREFS_UNCONFIRMED", "Lock setting not confirmed", null); return
             }
         }
-        if (action == "erase") eraseAuthorized = true
+        if (action == "erase") {
+            eraseAuthorized = true
+            eraseDeadline = SystemClock.elapsedRealtime() + 120000L
+        }
         reply.success(true)
     }
     private var audioPlayer: MediaPlayer? = null
@@ -88,7 +94,7 @@ class MainActivity : FlutterActivity() {
     private val maxMedia = 2 * 1024 * 1024
 
     private fun startDocument(call: MethodCall, result: MethodChannel.Result) {
-        if (pendingDocument != null) {
+        if (pendingDocument != null || pendingPrivacy != null) {
             result.error("BUSY", "Another document operation is active", null)
             return
         }
@@ -306,12 +312,13 @@ class MainActivity : FlutterActivity() {
             when (call.method) {
                 "read" -> result.success(privacyPrefs().getBoolean("startupLock", false))
                 "unlock", "enable", "disable", "erase" -> beginCredential(call.method, result)
-                "cancelErase" -> { eraseAuthorized = false; result.success(null) }
+                "cancelErase" -> { eraseAuthorized = false; eraseDeadline = 0L; result.success(null) }
                 "retireVaultKeys" -> {
-                    if (!eraseAuthorized) {
+                    if (!eraseAuthorized || SystemClock.elapsedRealtime() > eraseDeadline) {
+                        eraseAuthorized = false; eraseDeadline = 0L
                         result.error("AUTH_REQUIRED", "Deletion requires confirmation", null)
                     } else {
-                        eraseAuthorized = false
+                        eraseAuthorized = false; eraseDeadline = 0L
                         val aliases = call.arguments as? List<*>
                         try {
                             require(aliases != null && aliases.isNotEmpty() && aliases.size <= 2 &&

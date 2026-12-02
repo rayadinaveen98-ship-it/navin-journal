@@ -54,3 +54,5 @@ Build/analyze harness staged; prioritize critical storage checks before expandin
 2026-12-01: eligible trashed page/journal logical permanent deletion and attachment removal staged; conflict-receipt and cross-journal historical dependencies refuse deletion. Explicit confirmation and readback. Full-vault erase, app lock/biometric and flash erasure not implemented. Tests authored, not run.
 
 2026-12-02: native device-credential startup/manual UI gate and explicitly confirmed local-vault erase source staged. Key retirement limited to envelope aliases, not all historical/orphan keys; interrupted erase blocks new setup. No automatic background lock, biometric-bound key policy, crash-resume or physical erasure proof; native tests pending. No deletion executed.
+
+2026-12-02: final acceptance audit recorded in APK03_FINAL_ACCEPTANCE_AUDIT.md; stale privacy copy, modal/worker guards, failure reporting and credential expiration corrected in source. No compile/test; open scope explicitly retained. Next visual source pass, then authorized consolidated QA.

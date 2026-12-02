@@ -48,10 +48,15 @@ class StartupPrivacy extends ChangeNotifier {
     busy=true;notice=null;notifyListeners();
     try{
       if(!await port.authenticate(value?'enable':'disable'))return false;
-      enabled=await port.read();
-      if(enabled!=value)throw StateError('Lock setting not confirmed');
+      final confirmed=await port.read();
+      if(confirmed!=value)throw StateError('Lock setting not confirmed');
+      enabled=confirmed;
       return true;
-    }catch(_){notice='Lock change not confirmed. Check the saved setting before continuing.';return false;}
+    }catch(_){
+      // Unknown persistence outcome: do not guess the saved access policy.
+      enabled=null;allowed=false;
+      notice='Lock change not confirmed. Check the saved setting before continuing.';return false;
+    }
     finally{busy=false;notifyListeners();}
   }
   void lock(){if(enabled==true){allowed=false;notifyListeners();}}

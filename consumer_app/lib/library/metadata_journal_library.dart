@@ -60,7 +60,7 @@ class _MetadataJournalLibraryState extends State<MetadataJournalLibrary>{
   String? _notice;
   @override void initState(){super.initState();_data=_load();}
   Future<MetadataLibraryModel> _load() async=>MetadataLibraryModel(await widget.worker.catalog());
-  bool get _enabled=>!_busy&&!widget.worker.requiresReopen;
+  bool get _enabled=>!_busy&&!widget.worker.busy&&!widget.worker.requiresReopen;
   void _reload(){if(mounted)setState(()=>_data=_load());}
   Future<void> _run(Future<void> Function() action) async{
     if(!_enabled)return;
@@ -189,7 +189,7 @@ class _MetadataJournalDetailState extends State<MetadataJournalDetail>{
   late Future<MetadataLibraryModel> _data;
   bool _busy=false,_trash=false;
   String? _notice;
-  bool get _enabled=>!_busy&&!widget.worker.requiresReopen;
+  bool get _enabled=>!_busy&&!widget.worker.busy&&!widget.worker.requiresReopen;
   Future<MetadataLibraryModel> _load() async=>MetadataLibraryModel(await widget.worker.catalog());
   @override void initState(){super.initState();_data=_load();}
   void _reload(){if(mounted)setState(()=>_data=_load());}

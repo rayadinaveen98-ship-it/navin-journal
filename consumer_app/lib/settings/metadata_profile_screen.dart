@@ -194,7 +194,7 @@ class MetadataSettingsScreen extends StatelessWidget{
           const Divider(),
           const Text('Manage deletion in Journals → Trash. Permanent deletion removes eligible records from the current journal, not previously exported archives. Attachments can be removed from a saved page.'),
           const SizedBox(height:8),
-          const Text('Screen capture protection is configured on Android. A separate app lock and complete local-vault erase are not yet available.'),
+          const Text('Screen capture protection is configured on Android. Use the shield in the main app bar to enable device-credential startup lock, lock now or erase local journal data. These QA controls are not biometric-bound and do not lock automatically in the background.'),
         ])),
         const SizedBox(height:24),
         Text('Help and about',style:Theme.of(context).textTheme.titleLarge),
