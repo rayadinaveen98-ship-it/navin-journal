@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:test/test.dart';
 import 'package:navin_journal_core/journal_vault.dart';
+import 'package:navin_journal_recovery_archive_spike/recovery_archive.dart';
 import 'package:navin_journal_core/chunked_media_codec.dart';
 import 'package:navin_journal_core/encrypted_media_store.dart';
 import 'package:navin_journal_core/cloud_inbound.dart';
@@ -351,6 +352,40 @@ void main(){
     final fresh=await open().readCapture(rebaseId,secret);
     expect(fresh!.header.expectedRevision,1);
     expect(await resolver.review(secret),isNull);
+  });
+
+  test('paired backup preserves pending encrypted operations and rejects swapped archive',()async{
+    const point='dddddddddddddddddddddddddddddddd';
+    final first=await save();
+    final second=await save(operationId:id2,version:2,body:'Second offline');
+    final a=await Directory(root.path+'/backup-a').create();
+    final receipt=await CloudBackupFixture.exportPair(path:path,key:key,media:media,
+      scope:ns,pointId:point,recoverySecret:secret,spool:a);
+    expect(receipt.containsKey('ledger'),false);
+    final verified=await CloudBackupFixture.verifyPair(spool:a,scope:ns,pointId:point,recoverySecret:secret);
+    final ledger=verified['ledger'] as Map;
+    final rows=ledger['cloud_local_capture'] as List;
+    expect(rows.map((r)=>r['digest']),[first.digest,second.digest]);
+    expect(jsonDecode(rows.first['wire'] as String),first.toMap());
+    expect((await inspect())['metadata']['entries'][0]['body'],'Second offline');
+    await expectLater(CloudBackupFixture.verifyPair(spool:a,scope:ns,pointId:point,recoverySecret:Uint8List(32)),throwsA(isA<ArchiveRejected>()));
+    await expectLater(CloudBackupFixture.verifyPair(spool:a,scope:ns,pointId:'ffffffffffffffffffffffffffffffff',recoverySecret:secret),throwsA(isA<ArchiveRejected>()));
+    final b=await Directory(root.path+'/backup-b').create();
+    await CloudBackupFixture.exportPair(path:path,key:key,media:media,scope:ns,
+      pointId:'ffffffffffffffffffffffffffffffff',recoverySecret:secret,spool:b);
+    await File(b.path+'/journal.njr').copy(a.path+'/journal.njr');
+    await expectLater(CloudBackupFixture.verifyPair(spool:a,scope:ns,pointId:point,recoverySecret:secret),throwsA(isA<ArchiveRejected>()));
+  });
+  test('interrupted pair is not verified and cannot overwrite provisional files',()async{
+    final op=await save();
+    final spool=await Directory(root.path+'/interrupted-backup').create();
+    const point='dddddddddddddddddddddddddddddddd';
+    Future<Map<String,dynamic>> export({void Function(String)? fault})=>CloudBackupFixture.exportPair(
+      path:path,key:key,media:media,scope:ns,pointId:point,recoverySecret:secret,spool:spool,injectFailure:fault);
+    await expectLater(export(fault:(p){if(p=='after_cloud_backup_archive_verified')throw StateError('fixture');}),throwsStateError);
+    await expectLater(CloudBackupFixture.verifyPair(spool:spool,scope:ns,pointId:point,recoverySecret:secret),throwsA(isA<ArchiveRejected>()));
+    await expectLater(export(),throwsA(isA<ArchiveRejected>()));
+    expect((await open().readCapture(id,secret))!.digest,op.digest);
   });
 
 }

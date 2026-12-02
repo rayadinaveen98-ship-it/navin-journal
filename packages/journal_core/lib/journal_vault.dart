@@ -48,6 +48,7 @@ part 'cloud_vault_inbound.dart';
 part 'cloud_vault_local_capture.dart';
 part 'cloud_vault_dispatch.dart';
 part 'cloud_vault_conflict.dart';
+part 'cloud_backup_fixture.dart';
 
 class JournalConflict implements Exception {
   const JournalConflict();

@@ -148,6 +148,13 @@ class MediaArchiveFixtureStore {
     required MediaWrite write})async{
     final inspection=await MediaCatalogMigration.inspectFixture(path:path,key:key,
       media:media,verifyFiles:false,includeRetired:true);
+    await _exportInspection(inspection:inspection,media:media,recoveryKey:recoveryKey,write:write);
+  }
+
+  // Shared content-only export primitive. Schema-5 callers must also
+  // retain the separately authenticated cloud ledger under the same lease.
+  static Future<void> _exportInspection({required MediaCatalogInspection inspection,
+    required EncryptedMediaStore media,required RecoveryKey recoveryKey,required MediaWrite write})async{
     final byId={for(final m in inspection.manifests)m['attachmentId'] as String:m};
     final records=inspection.manifests.map(_row).toList()
       ..sort((a,b)=>a.identity.attachmentId.compareTo(b.identity.attachmentId));
