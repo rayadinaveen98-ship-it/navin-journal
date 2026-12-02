@@ -1,5 +1,4 @@
 import 'dart:typed_data';
-import 'dart:math' as math;
 import 'package:test/test.dart';
 import 'package:navin_journal_core/chunked_media_codec.dart';
 import 'package:navin_journal_core/streaming_media_archive.dart';
@@ -21,7 +20,8 @@ MediaRead reader(Uint8List bytes){
   var offset=0;
   return (int maximum)async{
     expect(maximum,lessThanOrEqualTo(ChunkedMediaCodec.chunkBytes));
-    final end=math.min(bytes.length,offset+math.min(maximum,17031));
+    final int requested=maximum<17031?maximum:17031;
+    final int end=offset+requested<bytes.length?offset+requested:bytes.length;
     final part=Uint8List.fromList(bytes.sublist(offset,end));offset=end;return part;
   };
 }

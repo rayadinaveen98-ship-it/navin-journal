@@ -1,4 +1,3 @@
-import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:test/test.dart';
 import 'package:navin_journal_core/chunked_media_codec.dart';
@@ -11,7 +10,8 @@ Uint8List key()=>Uint8List.fromList(List.generate(32,(i)=>i+1));
 MediaRead reader(Uint8List value,{int split=32768}){
   var offset=0;
   return (int maximum)async{
-    final end=math.min(value.length,offset+math.min(maximum,split));
+    final int requested=maximum<split?maximum:split;
+    final int end=offset+requested<value.length?offset+requested:value.length;
     final next=Uint8List.fromList(value.sublist(offset,end));
     offset=end;return next;
   };

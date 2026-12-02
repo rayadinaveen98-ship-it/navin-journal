@@ -43,7 +43,11 @@ class JournalSurface extends StatelessWidget {
     return DecoratedBox(
       decoration: BoxDecoration(color: p.paper,
         border: Border.all(color: p.stroke), borderRadius: BorderRadius.circular(16)),
-      child: Padding(padding: padding, child: child),
+      // Give nested ListTiles and ink controls a Material above the paper
+      // decoration without changing the approved surface color or spacing.
+      child: Material(type: MaterialType.transparency,
+        borderRadius: BorderRadius.circular(16),
+        child: Padding(padding: padding, child: child)),
     );
   }
 }
