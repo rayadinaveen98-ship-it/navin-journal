@@ -67,3 +67,5 @@ R05-E2 (2026-12-02): real catalog V5 export, bounded writes, destination-key enc
 R05-E3a (2026-12-02): verified encrypted private spool export, fixture worker export RPC, additive Android SAF bounded file copy and provider digest readback, Dart transport and four mock cases staged. No compilation/tests. E3b candidate/restore activation remains; existing 2 MiB application and V4 backup unchanged.
 
 R05-E3b-1 (2026-12-02): independent exact-byte V5 restore comparison and reserved non-active candidate publication staged, one fault-injection test authored, not run. Off-isolate orchestration and host envelope/activation still pending. Existing 2 MiB app unchanged.
+
+R05-E3b-2 (2026-12-02): off-isolate V5 preflight, receipt-bound restore, reserved publication and separate verification worker staged; one integration test authored, not executed. Host wrapped-envelope ownership, legacy dispatch, active activation and large-media UI wiring remain next. APK03/main unchanged; no CI.

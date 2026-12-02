@@ -5,6 +5,7 @@ version: 0.1.0
 environment:
   sdk: '>=3.10.0 <4.0.0'
 dependencies:
+  cryptography: 2.9.0
   navin_journal_core:
     path: ../journal_core
   navin_journal_autosave_spike:
