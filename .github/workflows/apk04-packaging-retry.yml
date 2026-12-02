@@ -30,7 +30,7 @@ jobs:
           r = json.loads(request.read_text())
           tested = '3bff390e896b3883d352287cb13ddd602fe0c113'
           prior = 46880859379
-          assert r == {'source_commit': tested, 'prior_run_id': prior, 'scope': 'local-qa-cloud-disabled', 'request_id': 'apk04-package-20261202-01'}
+          assert r == {'source_commit': tested, 'prior_run_id': prior, 'scope': 'local-qa-cloud-disabled', 'request_id': 'apk04-package-20261202-02'}
           changed = subprocess.check_output(['git','diff','--name-only',tested,'HEAD'],text=True).splitlines()
           assert set(changed) == {str(request),'.github/workflows/apk04-packaging-retry.yml'}, changed
           assert subprocess.check_output(['git','diff-tree','--no-commit-id','--name-only','-r','HEAD'],text=True).splitlines() == [str(request)]
@@ -118,9 +118,16 @@ jobs:
           import os, pathlib, re
           report=pathlib.Path(os.environ['RUNNER_TEMP'],'nj-apk-cert.txt').read_text()
           assert re.search(r'^Number of signers:\s*1\s*$',report,re.M), 'Expected exactly one APK signer'
+          assert re.search(r'^Verified using v2 scheme \(APK Signature Scheme v2\): true\s*$',report,re.M), 'APK v2 signature required'
+          # Build Tools 37 labels certificate lines by signature scheme;
+          # older versions label them by signer number. Accept only these
+          # known formats and require every reported certificate to match.
           for algo,expected in [('SHA-256','452ac55d058c2dc1388124103eb511863bffed3947a4e8386b0d0518f02ee79b'),('SHA-1','5f2f8d5590e229c6ad3b4f4154685beb1431f7e7')]:
-              values=re.findall(r'^Signer #1 certificate '+algo+r' digest:\s*([0-9a-fA-F:]+)\s*$',report,re.M)
-              assert len(values)==1 and values[0].replace(':','').lower()==expected, 'Final certificate mismatch: '+algo
+              lines=[line for line in report.splitlines() if 'certificate '+algo+' digest:' in line]
+              assert lines, 'Certificate fingerprint missing: '+algo
+              for line in lines:
+                  match=re.fullmatch(r'(?:Signer #1 |V(?:1|2|3(?:\.[012])?) Signer: )certificate '+algo+r' digest:\s*([0-9a-fA-F:]+)\s*',line)
+                  assert match and match.group(1).replace(':','').lower()==expected, 'Final certificate mismatch: '+algo
           print('Final approved QA certificate verified')
           PY
           OUT="$(dirname "$NJ_APK")"
