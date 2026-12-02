@@ -149,7 +149,7 @@ class _ConsumerHomeState extends State<ConsumerHome> {
                     leading: Icon(Icons.menu_book_outlined, color: p.action, size: 30),
                     title: Text(journal['name'] as String),
                     subtitle: journal['archived'] == true ? const Text('Archived') : null,
-                    trailing: const Icon(Icons.chevron_right))),
+                    trailing: const Icon(Icons.chevron_right)))),
               ],
             ],
           ));

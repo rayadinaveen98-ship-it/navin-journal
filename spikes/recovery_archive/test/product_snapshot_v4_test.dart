@@ -22,7 +22,7 @@ Future<Map<String,dynamic>> upgraded() async {
   try {
     final codec=ProductArchiveV3Codec();
     final archive=await codec.export(recoveryKey:key,snapshot:fixture());
-    return ProductSnapshotV4Codec().upgradeAuthenticatedLegacy(await codec.verify(recoveryKey:key,archive:archive));
+    return await ProductSnapshotV4Codec().upgradeAuthenticatedLegacy(await codec.verify(recoveryKey:key,archive:archive));
   } finally {key.destroy();}
 }
 Map<String,dynamic> annotation()=>{'entryId':'e','version':2,'mood':'calm','tags':['Cinema','తెలుగు'],

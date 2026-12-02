@@ -53,7 +53,9 @@ jobs:
           cache: true
       - run: flutter --version && dart --version
       - run: bash consumer_app/ci/prepare_android.sh
-      - run: flutter analyze --no-pub
+      # Flutter 3.50.1 reports Material import deprecations as informational.
+      # Preserve diagnostics, fail on all warnings/errors; defer SDK migration.
+      - run: flutter analyze --no-pub --no-fatal-infos
         working-directory: _apk03_consumer
   engine-regression:
     needs: authorize

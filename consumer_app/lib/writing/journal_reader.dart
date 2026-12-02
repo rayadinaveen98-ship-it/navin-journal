@@ -77,7 +77,7 @@ class _JournalReaderState extends State<JournalReader> {
       return Scaffold(
         backgroundColor: JournalPalette.of(context).paper,
         appBar: AppBar(title: Text(widget.journalName), actions: [
-          if (valid) IconButton(tooltip: 'Version history', icon: const Icon(Icons.history), onPressed: _changingDate ? null : () => _history(entry!)),
+          if (valid) IconButton(tooltip: 'Version history', icon: const Icon(Icons.history), onPressed: _changingDate ? null : () => _history(entry)),
           if (valid && widget.writable) TextButton(onPressed: _changingDate ? null : _edit, child: const Text('Edit')),
         ]),
         body: s.connectionState != ConnectionState.done
@@ -87,7 +87,7 @@ class _JournalReaderState extends State<JournalReader> {
             actionLabel: 'Try again', onAction: _reload))
           : JournalPage(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Text(MaterialLocalizations.of(context).formatFullDate(
-              DateTime.fromMillisecondsSinceEpoch(entry!['createdAtMs'] as int)),
+              DateTime.fromMillisecondsSinceEpoch(entry['createdAtMs'] as int)),
               style: Theme.of(context).textTheme.bodyMedium),
             if (entry['eventAtMs'] != null)
               Text('Memory date: ' + MaterialLocalizations.of(context).formatFullDate(

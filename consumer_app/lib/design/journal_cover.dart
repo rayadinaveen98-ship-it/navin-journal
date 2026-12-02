@@ -23,7 +23,7 @@ class JournalCoverTile extends StatelessWidget{
             Flexible(child:Text(name,maxLines:2,overflow:TextOverflow.ellipsis,
               textScaler:TextScaler.noScaling,style:TextStyle(color:ink,fontFamily:'serif',fontSize:12))),
           ]))),
-      ]))));
+      ])));
   }
 }
 

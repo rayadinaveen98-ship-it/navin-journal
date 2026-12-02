@@ -100,7 +100,7 @@ class _MetadataPageReaderState extends State<MetadataPageReader>{
     ]),body:s.connectionState!=ConnectionState.done?const Center(child:CircularProgressIndicator()):
       !valid?JournalPage(child:JournalMessage(icon:Icons.error_outline,title:'Page unavailable',description:'No data was replaced.',
         actionLabel:'Reload',onAction:_enabled?_reload:null)):
-      JournalPage(child:_page(state!,entry!))));
+      JournalPage(child:_page(state!,entry))));
   });
   Widget _page(Map<String,dynamic> state,Map entry){
     final a=_annotation(state,entry['version'] as int);
