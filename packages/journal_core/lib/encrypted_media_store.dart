@@ -133,7 +133,7 @@ class EncryptedMediaStore {
 
   // Verify authenticated chunks AND complete ciphertext digest from the
   // same open file handle. No plaintext destination or unbounded buffer.
-  Future<String> _verify(File file,MediaBlobIdentity id,{String? legacyPlainSha256})async{
+  Future<String> _verify(File file,MediaBlobIdentity id,{String? legacyPlainSha256,MediaWrite? sink})async{
     if(await FileSystemEntity.type(file.path,followLinks:false)!=FileSystemEntityType.file){
       throw const MediaStoreRejected();
     }
@@ -147,7 +147,7 @@ class EncryptedMediaStore {
       try{
         await ChunkedMediaCodec().decrypt(identity:id,mediaKey:key,read:(maximum)async{
           final part=await handle.read(maximum);hash.add(part);return part;
-        },write:(bytes)async{plainHash?.add(bytes);});
+        },write:(bytes)async{plainHash?.add(bytes);if(sink!=null)await sink(bytes);});
       }finally{hash.close();plainHash?.close();}
       if(plainHash!=null&&!_equal(base64Encode((await plainHash.hash()).bytes),legacyPlainSha256!)){
         throw const MediaStoreRejected();
@@ -191,6 +191,21 @@ class EncryptedMediaStore {
   Future<void> verify(Map<String,Object?> authenticatedCatalogRecord)=>_exclusive(()async{
     final manifest=await MediaFileManifest.authenticate(authenticatedCatalogRecord,keys);
     if(!_equal(await _verify(_file(manifest.identity),manifest.identity),manifest.cipherSha256)){
+      throw const MediaStoreRejected();
+    }
+  });
+
+  /// Fixture-only sequential read. Verify the complete immutable object
+  /// before emitting bytes, then authenticate and hash the second pass too.
+  /// Caller holds the exclusive lease; sink must treat output as provisional
+  /// until successful completion, and must not persist plaintext.
+  Future<void> streamVerified(Map<String,Object?> record,MediaWrite sink)=>_exclusive(()async{
+    final manifest=await MediaFileManifest.authenticate(record,keys);
+    final file=_file(manifest.identity);
+    if(!_equal(await _verify(file,manifest.identity),manifest.cipherSha256)){
+      throw const MediaStoreRejected();
+    }
+    if(!_equal(await _verify(file,manifest.identity,sink:sink),manifest.cipherSha256)){
       throw const MediaStoreRejected();
     }
   });

@@ -34,6 +34,47 @@ class MetadataFixtureStore {
     return MediaCatalogMigration.attachPublishedFixture(path:path,key:key,media:media,
       record:record,expectedVersion:expectedVersion,injectFailure:injectFailure);
   }
+  /// Fixture-only import. No plaintext files; caller controls source and lease.
+  Future<void> importMediaFixture({required String id,required String entryId,
+    required int expectedVersion,required String name,required String mime,
+    required int length,required MediaRead read}) async{
+    final media=mediaFixture;
+    if(media==null)throw const JournalUnavailable();
+    final identity=MediaBlobIdentity(entryId:entryId,attachmentId:id,plaintextLength:length);
+    MediaFileManifest.validateLabel(name,mime);
+    final projection=await readProjection();
+    final entries=(projection['entries'] as List).where((e)=>e['id']==entryId).toList();
+    if(entries.length!=1||entries.single['version']!=expectedVersion||
+      entries.single['deletedAtMs']!=null)throw const JournalConflict();
+    final journals=(projection['journals'] as List).where((j)=>j['id']==entries.single['journalId']).toList();
+    if(journals.length!=1||journals.single['archived']!=false||
+      journals.single['deletedAtMs']!=null)throw const JournalConflict();
+    // Include retired IDs in the preflight. Catalog is checked again on commit.
+    final db=MetadataMigration._open(path,key,readOnly:true);
+    try{
+      MediaCatalogMigration._verifySchema(db);
+      if(db.select('SELECT attachment_id FROM '+MediaCatalogMigration._table+
+        ' WHERE attachment_id=?',[id]).isNotEmpty)throw const JournalConflict();
+    }finally{db.close();}
+    final manifest=await media.publish(identity:identity,name:name,mime:mime,read:read);
+    await attachPublished(record:manifest.toMap(),expectedVersion:expectedVersion);
+  }
+
+  Future<void> streamMediaFixture({required String entryId,required String id,
+    required MediaWrite sink}) async{
+    final media=mediaFixture;
+    if(media==null)throw const JournalUnavailable();
+    final inspection=await MediaCatalogMigration.inspectFixture(path:path,key:key,
+      media:media,verifyFiles:false);
+    final entries=(inspection.textMetadata['entries'] as List).where((e)=>e['id']==entryId).toList();
+    if(entries.length!=1||entries.single['deletedAtMs']!=null)throw const JournalUnavailable();
+    final journals=(inspection.textMetadata['journals'] as List).where((j)=>j['id']==entries.single['journalId']).toList();
+    if(journals.length!=1||journals.single['deletedAtMs']!=null)throw const JournalUnavailable();
+    final matches=inspection.manifests.where((m)=>m['attachmentId']==id&&m['entryId']==entryId).toList();
+    if(matches.length!=1)throw const JournalUnavailable();
+    await media.streamVerified(matches.single,sink);
+  }
+
   Future<List<String>> mediaInventory(){
     final media=mediaFixture;
     if(media==null)throw const JournalUnavailable();

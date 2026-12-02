@@ -6,6 +6,8 @@ import 'dart:typed_data';
 import 'package:flutter/services.dart';
 import 'package:navin_journal_core/chunked_media_codec.dart';
 import 'package:navin_journal_core/encrypted_media_store.dart';
+import 'package:navin_journal_editor/metadata_storage_worker.dart';
+import 'package:navin_journal_editor/metadata_editor_session.dart';
 
 class MediaStreamUnavailable implements Exception {
   const MediaStreamUnavailable();
@@ -73,5 +75,24 @@ class MediaStreamSelection {
     if(_closed)return;
     _closed=true;
     await MediaStreamPort.channel.invokeMethod<void>('streamClose',{'token':_token});
+  }
+}
+
+
+/// Explicit fixture-only wiring. Not called by the active reader.
+/// True means worker manifest commit acknowledged, not merely picker success.
+Future<bool> importStreamedMediaFixture(MetadataStorageWorker worker,String entryId,
+  int version,bool photo)async{
+  if(!worker.mediaFixture||worker.busy||worker.requiresReopen)throw const MediaStreamUnavailable();
+  final selection=await const MediaStreamPort().choose(photo);
+  if(selection==null)return false;
+  try{
+    await worker.importMediaFixture(id:MetadataEditorSession.newEntryId(),entryId:entryId,
+      expectedVersion:version,name:selection.name,mime:selection.mime,
+      length:selection.length,read:selection.read);
+    return true;
+  }finally{
+    // A stream-close failure does not undo a confirmed catalog commit.
+    try{await selection.close();}catch(_){}
   }
 }

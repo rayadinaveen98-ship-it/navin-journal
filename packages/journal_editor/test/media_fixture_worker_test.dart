@@ -71,6 +71,38 @@ void main(){
     expect(await worker!.mediaInventoryFixture(),contains(nextId+'.njm'));
     await expectLater(worker!.attachPublishedFixture(m.toMap(),1),throwsA(isA<MetadataWorkerConflict>()));
   });
+  test('bounded pull import and verified stream readback through isolate',()async{
+    worker=await open();
+    final length=ChunkedMediaCodec.chunkBytes*2+71;
+    var offset=0,received=0;
+    await worker!.importMediaFixture(id:nextId,entryId:entry,expectedVersion:1,
+      name:'Stream.wav',mime:'audio/wav',length:length,read:(maximum)async{
+        expect(maximum,inInclusiveRange(1,ChunkedMediaCodec.chunkBytes));
+        final n=(length-offset)<maximum?length-offset:maximum;
+        final bytes=Uint8List.fromList(List.generate(n,(i)=>(offset+i)%251));
+        offset+=n;return bytes;
+      });
+    await worker!.streamMediaFixture(entry,nextId,(bytes)async{
+      expect(bytes.length,lessThanOrEqualTo(ChunkedMediaCodec.chunkBytes));
+      for(var i=0;i<bytes.length;i++){
+        if(bytes[i]!=(received+i)%251)fail('readback mismatch');
+      }
+      received+=bytes.length;
+    });
+    expect(received,length);
+    expect((await worker!.entry(entry))['attachments'],hasLength(2));
+  });
+  test('truncated stream does not register media and requires reopen',()async{
+    worker=await open();
+    var count=0;
+    await expectLater(worker!.importMediaFixture(id:nextId,entryId:entry,expectedVersion:1,
+      name:'Short.wav',mime:'audio/wav',length:4,read:(n)async{
+        count++;return count==1?Uint8List(2):Uint8List(0);
+      }),throwsA(isA<MetadataWorkerUnknownAcknowledgement>()));
+    expect(worker!.requiresReopen,isTrue);
+    await worker!.close();worker=await open();
+    expect((await worker!.entry(entry))['attachments'],hasLength(1));
+  });
   test('page purge retires references atomically while encrypted files remain',()async{
     worker=await open();
     final version=await worker!.changeEntry({'entryId':entry,'expectedVersion':1,

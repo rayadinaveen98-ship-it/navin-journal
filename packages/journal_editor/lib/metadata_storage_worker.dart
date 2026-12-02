@@ -7,6 +7,7 @@ import 'dart:convert';
 import 'dart:isolate';
 import 'dart:io';
 import 'package:navin_journal_core/encrypted_media_store.dart';
+import 'package:navin_journal_core/chunked_media_codec.dart';
 import 'dart:typed_data';
 import 'metadata_discovery_query.dart';
 import 'package:navin_journal_core/journal_vault.dart';
@@ -69,7 +70,7 @@ class MetadataStorageWorker {
     } finally { ready.close(); }
   }
 
-  Future<Object?> _call(String action, Map<String,Object?> fields) async {
+  Future<Object?> _call(String action, Map<String,Object?> fields,{Duration timeout=const Duration(seconds:60)}) async {
     if (_closed || _poisoned || _busy) throw const MetadataWorkerUnavailable();
     _busy = true;
     final reply = ReceivePort();
@@ -77,7 +78,7 @@ class MetadataStorageWorker {
       _commands.send([reply.sendPort,action,fields]);
       final result = await Future.any<Object?>([
         reply.first,_exited.then<Object?>((_) => null),
-      ]).timeout(const Duration(seconds:60));
+      ]).timeout(timeout);
       if (result is! Map) {
         _poisoned = true;
         throw const MetadataWorkerUnknownAcknowledgement();
@@ -119,6 +120,63 @@ class MetadataStorageWorker {
     final result=await _call('read_media',{'entryId':entryId,'id':id});
     return (result as TransferableTypedData).materialize().asUint8List();
   }
+  /// One outstanding pull per chunk, bounded transfers, no source URI or
+  /// key crossing the transport. Close waits for worker exit on unknown ACK.
+  Future<void> importMediaFixture({required String id,required String entryId,
+    required int expectedVersion,required String name,required String mime,
+    required int length,required MediaRead read})async{
+    if(!mediaFixture||_closed||_poisoned||_busy)throw const MetadataWorkerUnavailable();
+    MediaBlobIdentity(entryId:entryId,attachmentId:id,plaintextLength:length);
+    MediaFileManifest.validateLabel(name,mime);
+    final port=ReceivePort();
+    var ended=false,serving=false;
+    final subscription=port.listen((dynamic request)async{
+      if(request is! List||request.length!=2||request[0] is! SendPort)return;
+      final reply=request[0] as SendPort,maximum=request[1];
+      if(ended||serving||maximum is! int||maximum<1||maximum>ChunkedMediaCodec.chunkBytes){
+        reply.send(null);return;
+      }
+      serving=true;
+      Uint8List? bytes;
+      try{
+        bytes=await read(maximum);
+        if(ended||bytes.length>maximum){reply.send(null);return;}
+        reply.send(TransferableTypedData.fromList([bytes]));
+      }catch(_){reply.send(null);}
+      finally{bytes?.fillRange(0,bytes.length,0);serving=false;}
+    });
+    try{
+      await _call('import_media_fixture',{'id':id,'entryId':entryId,
+        'expectedVersion':expectedVersion,'name':name,'mime':mime,'length':length,
+        'pull':port.sendPort},timeout:const Duration(minutes:5));
+    }finally{ended=true;await subscription.cancel();port.close();}
+  }
+
+  /// Sequential read into a bounded consumer. Data is provisional until
+  /// successful completion; no media decoding/playback inside this worker.
+  Future<void> streamMediaFixture(String entryId,String id,MediaWrite sink)async{
+    if(!mediaFixture||_closed||_poisoned||_busy)throw const MetadataWorkerUnavailable();
+    final port=ReceivePort();
+    var ended=false,serving=false;
+    final subscription=port.listen((dynamic request)async{
+      if(request is! List||request.length!=2||request[0] is! SendPort||
+        request[1] is! TransferableTypedData)return;
+      final reply=request[0] as SendPort;
+      final bytes=(request[1] as TransferableTypedData).materialize().asUint8List();
+      if(ended||serving||bytes.isEmpty||bytes.length>ChunkedMediaCodec.chunkBytes){
+        bytes.fillRange(0,bytes.length,0);reply.send(false);return;
+      }
+      serving=true;
+      try{await sink(bytes);reply.send(!ended);}
+      catch(_){reply.send(false);}
+      finally{bytes.fillRange(0,bytes.length,0);serving=false;}
+    });
+    try{
+      await _call('stream_media_fixture',{'entryId':entryId,'id':id,'sink':port.sendPort},
+        timeout:const Duration(minutes:5));
+    }finally{ended=true;await subscription.cancel();port.close();}
+  }
+
   Future<void> attachPublishedFixture(Map<String,Object?> manifest,int expectedVersion) async{
     if(!mediaFixture)throw const MetadataWorkerUnavailable();
     await _call('attach_published',{'manifest':Map<String,Object?>.of(manifest),'expectedVersion':expectedVersion});
@@ -263,6 +321,32 @@ Future<Object?> _dispatchMetadata(MetadataFixtureStore s,String action,Map<Strin
       try{await s.attachMedia(id:str('id'),entryId:str('entryId'),expectedVersion:number('expectedVersion'),
         name:str('name'),mime:str('mime'),bytes:bytes);return null;}
       finally{bytes.fillRange(0,bytes.length,0);}
+    case 'import_media_fixture':
+      final pull=d['pull'] as SendPort;
+      await s.importMediaFixture(id:str('id'),entryId:str('entryId'),
+        expectedVersion:number('expectedVersion'),name:str('name'),mime:str('mime'),
+        length:number('length'),read:(maximum)async{
+          final response=ReceivePort();
+          try{
+            pull.send([response.sendPort,maximum]);
+            final value=await response.first.timeout(const Duration(seconds:30));
+            if(value is! TransferableTypedData)throw const JournalUnavailable();
+            return value.materialize().asUint8List();
+          }finally{response.close();}
+        });
+      return null;
+    case 'stream_media_fixture':
+      final sink=d['sink'] as SendPort;
+      await s.streamMediaFixture(entryId:str('entryId'),id:str('id'),sink:(bytes)async{
+        final response=ReceivePort();
+        try{
+          sink.send([response.sendPort,TransferableTypedData.fromList([bytes])]);
+          if(await response.first.timeout(const Duration(seconds:30))!=true){
+            throw const JournalUnavailable();
+          }
+        }finally{response.close();}
+      });
+      return null;
     case 'attach_published':
       await s.attachPublished(record:Map<String,Object?>.from(d['manifest'] as Map),expectedVersion:number('expectedVersion'));return null;
     case 'media_inventory':
