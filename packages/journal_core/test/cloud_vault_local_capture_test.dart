@@ -308,4 +308,49 @@ void main(){
     expect(await helper.readBlocked(secret),isNull);
   });
 
+  test('review, further local save during conflict, stale review, atomic keep-local rebase',()async{
+    const thirdId='dddddddddddddddddddddddddddddddd';
+    const rebaseId='ffffffffffffffffffffffffffffffff';
+    final helper=CloudVaultInboundFixture(path:path,key:key,media:media,namespace:ns);
+    final base=await helper.baseDigest(target);
+    final first=await save();
+    final second=await save(operationId:id2,version:2,body:'Second offline');
+    final remote=await CloudOperationCodec().seal(CloudOperationHeader(namespace:ns,
+      operationId:'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee',targetId:target,expectedRevision:0,objects:[]),secret,
+      Uint8List.fromList(utf8.encode(jsonEncode({'format':'NJR-RICH-EDIT-1','baseDigest':base,
+        'title':'Remote','body':'Remote body','eventAtMs':null,'mood':null,'tags':[],
+        'favorite':false,'spans':[]}))));
+    final receiver=CloudInboundCoordinator(namespace:ns,feed:Feed(remote),store:helper,recoverySecret:secret);
+    try{expect(await receiver.step(),CloudInboundResult.conflictBlocked);}finally{receiver.close();}
+    final resolver=CloudVaultConflictFixture(capture:open(),port:ConflictPort(remote));
+    final review=await resolver.review(secret);
+    expect(review!['local']['body'],'Second offline');
+    expect(review['remote']['body'],'Remote body');
+    final third=await save(operationId:thirdId,version:3,body:'Writing continues');
+    expect(await CloudVaultDispatchFixture(capture:open(),port:DispatchPort()).step(id,secret),CloudDispatchResult.retryDeferred);
+    await expectLater(resolver.keepLocal(expectedDigest:remote.digest,expectedLocalVersion:3,
+      newOperationId:rebaseId,recoverySecret:secret),throwsA(isA<CloudInboundRejected>()));
+    final updated=await resolver.review(secret);
+    expect(updated!['localVersion'],4);
+    final failure=CloudVaultConflictFixture(capture:open(),port:ConflictPort(remote),
+      injectFailure:(p){if(p=='after_conflict_preservation')throw StateError('fixture');});
+    await expectLater(failure.keepLocal(expectedDigest:remote.digest,expectedLocalVersion:4,
+      newOperationId:rebaseId,recoverySecret:secret),throwsStateError);
+    expect(await open().readCapture(rebaseId,secret),isNull);
+    expect((await helper.readBlocked(secret))!.digest,remote.digest);
+    await resolver.keepLocal(expectedDigest:remote.digest,expectedLocalVersion:4,
+      newOperationId:rebaseId,recoverySecret:secret);
+    final state=await inspect();
+    expect(state['metadata']['entries'][0]['body'],'Writing continues');
+    expect(state['metadata']['entries'][0]['version'],6);
+    expect((state['metadata']['revisions'] as List).map((r)=>r['body']),
+      containsAll(['Old body','తెలుగు new','Second offline','Writing continues','Remote body']));
+    expect(state['checkpoint']['cursor'],1);
+    final retired=await resolver.readRetired(remote.digest,secret);
+    expect(retired.map((p)=>p.digest),[first.digest,second.digest,third.digest]);
+    final fresh=await open().readCapture(rebaseId,secret);
+    expect(fresh!.header.expectedRevision,1);
+    expect(await resolver.review(secret),isNull);
+  });
+
 }

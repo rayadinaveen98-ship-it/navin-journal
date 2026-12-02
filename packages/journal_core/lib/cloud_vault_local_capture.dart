@@ -78,7 +78,7 @@ class CloudVaultLocalCaptureFixture {
       db.execute('BEGIN IMMEDIATE');
       try{
         _helper._verify(db);
-        if(db.select('SELECT singleton FROM cloud_inbox_blocked').isNotEmpty||
+        if(db.select('SELECT operation_id FROM cloud_inbox_blocked WHERE operation_id=?',[operationId]).isNotEmpty||
           db.select('SELECT operation_id FROM cloud_local_capture WHERE operation_id=?',[operationId]).isNotEmpty||
           db.select('SELECT operation_id FROM cloud_inbox_receipt WHERE operation_id=?',[operationId]).isNotEmpty||
           db.select('SELECT operation_id FROM cloud_retired_capture WHERE operation_id=?',[operationId]).isNotEmpty){
@@ -88,8 +88,9 @@ class CloudVaultLocalCaptureFixture {
         if(mapping['local_version']!=expectedLocalVersion)throw const CloudInboundRejected();
         final id=mapping['entry_id'] as String,remote=mapping['remote_revision'] as int;
         final chain=db.select('SELECT dispatch_state FROM cloud_local_capture WHERE target_id=? ORDER BY local_version',[target]);
-        if(chain.length>=64||remote+chain.length>=0x7fffffff||
-          chain.any((r)=>r['dispatch_state']=='conflict'||r['dispatch_state']=='paused')){
+        // A paused or conflicted head prevents dispatch, not local saving.
+        // Each new capture remains a never-dispatched immutable tail.
+        if(chain.length>=64||remote+chain.length>=0x7fffffff){
           throw const CloudInboundRejected();
         }
         final base=remote+chain.length;
