@@ -3,6 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:navin_journal_editor/metadata_storage_worker.dart';
 import '../design/journal_components.dart';
 import '../design/journal_theme.dart';
+import '../design/journal_editorial.dart';
+import '../design/journal_index.dart';
+import '../design/journal_page_detail.dart';
 import '../library/metadata_page_reader.dart';
 
 enum MetadataMemoryMode { timeline, calendar, anniversary, favorites }
@@ -169,33 +172,33 @@ class _MetadataDiscoveryScreenState extends State<MetadataDiscoveryScreen>{
     String? previous;
     for(final row in rows){
       final date=local.formatFullDate(DateTime.fromMillisecondsSinceEpoch(row['dateMs'] as int));
-      if(date!=previous){children.add(Padding(padding:const EdgeInsets.only(top:16,bottom:8),
-        child:Semantics(header:true,child:Text(date,style:Theme.of(context).textTheme.titleLarge))));previous=date;}
-      children.add(Padding(padding:const EdgeInsets.only(bottom:10),child:JournalSurface(
-        padding:const EdgeInsets.all(12),child:ListTile(contentPadding:EdgeInsets.zero,
-          title:Text(row['label'] as String,maxLines:2,overflow:TextOverflow.ellipsis),
-          subtitle:Text([names[row['journalId']]??'Journal',if(row['mood']!=null)row['mood'] as String,
-            ...List<String>.from(row['tags'] as List)].join(' · '),maxLines:2,overflow:TextOverflow.ellipsis),
-          leading:row['favorite']==true?const Icon(Icons.star_outline):null,
-          trailing:const Icon(Icons.chevron_right),onTap:()=>_open(row as Map,data)))));
+      if(date!=previous){children.add(Padding(padding:const EdgeInsets.only(top:24,bottom:12),
+        child:Semantics(header:true,child:PageImprint(label:date))));previous=date;}
+      children.add(Padding(padding:const EdgeInsets.only(bottom:8),child:JournalIndexRow(
+        title:row['label'] as String,date:DateTime.fromMillisecondsSinceEpoch(row['dateMs'] as int),
+        showDate:false,journalName:names[row['journalId']]??'Journal',
+        metadata:[if(row['mood']!=null)row['mood'] as String,...List<String>.from(row['tags'] as List)].join(' · '),
+        favorite:row['favorite']==true,onOpen:()=>_open(row as Map,data))));
     }
     return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-      Semantics(liveRegion:true,child:Text(total.toString()+(total==1?' entry':' entries'))),
+      Semantics(liveRegion:true,child:Text(total.toString()+(total==1?' entry':' entries'),
+        style:Theme.of(context).textTheme.labelLarge?.copyWith(color:JournalPalette.of(context).secondary))),
       if(rows.isEmpty)const Padding(padding:EdgeInsets.only(top:12),child:JournalMessage(
         icon:Icons.book_outlined,title:'No matching memories',description:'Saved entries will appear when they match this view.')),
       ...children,
-      if(total>_limit||_offset>0)Row(mainAxisAlignment:MainAxisAlignment.spaceBetween,children:[
+      if(total>_limit||_offset>0)Wrap(alignment:WrapAlignment.spaceBetween,crossAxisAlignment:WrapCrossAlignment.center,children:[
         TextButton(onPressed:_offset>0?(){_offset-= _limit;_invalidate(reset:false);}:null,child:const Text('Previous')),
-        Text((_offset+1).toString()+'–'+(_offset+rows.length).toString()),
+        Text(rows.isEmpty?'0 on this page':(_offset+1).toString()+'–'+(_offset+rows.length).toString()),
         TextButton(onPressed:_offset+rows.length<total?(){_offset+=_limit;_invalidate(reset:false);}:null,child:const Text('Next')),
       ]),
     ]);
   }
   @override Widget build(BuildContext context)=>JournalPage(child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-    Text(widget.discover?'Find a memory':'A life in pages',style:Theme.of(context).textTheme.headlineLarge),
-    const SizedBox(height:8),Text(widget.discover?'Search the words you have saved.':'Return to the moments you have written down.',
-      style:JournalTheme.reading(context)),const SizedBox(height:20),
-    if(widget.discover)_filtersUi(_result)else _memoryControls(),
+    EditorialHeading(kicker:widget.discover?'THE ARCHIVAL INDEX':'THE MEMORY ARCHIVE',
+      title:widget.discover?'Find a memory':'A life in pages',
+      description:widget.discover?'Search the words you have saved.':'Return to the moments you have written down.'),
+    const SizedBox(height:24),
+    if(widget.discover)BoundPaper(child:_filtersUi(_result))else _memoryControls(),
     const SizedBox(height:20),
     if(_loading)const Center(child:CircularProgressIndicator())
     else if(_failed)JournalMessage(icon:Icons.error_outline,title:'Could not read memories',

@@ -7,11 +7,11 @@ import 'journal_components.dart';
 /// The caller owns read, mutation and availability decisions.
 class JournalIndexRow extends StatelessWidget {
   const JournalIndexRow({super.key,required this.title,required this.date,
-    this.journalName,this.favorite=false,this.onOpen,this.trailing});
+    this.journalName,this.favorite=false,this.onOpen,this.trailing,this.showDate=true,this.metadata});
   final String title;
   final DateTime date;
-  final String? journalName;
-  final bool favorite;
+  final String? journalName,metadata;
+  final bool favorite,showDate;
   final VoidCallback? onOpen;
   final Widget? trailing;
 
@@ -23,18 +23,22 @@ class JournalIndexRow extends StatelessWidget {
         child:Padding(padding:const EdgeInsets.fromLTRB(16,14,8,14),
           child:Row(crossAxisAlignment:CrossAxisAlignment.center,children:[
             Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-              Row(children:[
+              if(showDate||favorite)Row(children:[
                 if(favorite)...[
                   Icon(Icons.bookmark,color:p.clay,size:18,semanticLabel:'Favorite'),
                   const SizedBox(width:6),
                 ],
-                Expanded(child:Text(stamp,style:theme.textTheme.labelMedium?.copyWith(color:p.secondary))),
+                if(showDate)Expanded(child:Text(stamp,style:theme.textTheme.labelMedium?.copyWith(color:p.secondary))),
               ]),
-              const SizedBox(height:6),
+              if(showDate||favorite)const SizedBox(height:6),
               Text(title,style:theme.textTheme.titleLarge?.copyWith(fontFamily:'serif')),
               if(journalName!=null)...[
                 const SizedBox(height:4),
                 Text(journalName!,style:theme.textTheme.bodyMedium?.copyWith(color:p.secondary)),
+              ],
+              if(metadata!=null&&metadata!.isNotEmpty)...[
+                const SizedBox(height:4),Text(metadata!,maxLines:3,overflow:TextOverflow.ellipsis,
+                  style:theme.textTheme.bodySmall?.copyWith(color:p.secondary)),
               ],
             ])),
             if(trailing!=null)trailing!

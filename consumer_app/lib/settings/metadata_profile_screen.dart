@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:navin_journal_editor/metadata_storage_worker.dart';
 import '../design/journal_components.dart';
 import '../design/journal_theme.dart';
+import '../design/journal_editorial.dart';
 import '../first_run/onboarding_screen.dart';
 import '../library/metadata_library_model.dart';
 import 'metadata_profile_model.dart';
@@ -83,34 +84,34 @@ class _MetadataProfileScreenState extends State<MetadataProfileScreen>{
         actionLabel:'Reload',onAction:_enabled?_reload:null,isError:true));
       final m=s.data!,p=JournalPalette.of(context);
       return JournalPage(child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-        Row(crossAxisAlignment:CrossAxisAlignment.center,children:[
-          CircleAvatar(radius:34,backgroundColor:p.subtle,foregroundColor:p.action,
-            child:m.initial==null?const Icon(Icons.person_outline,size:30):
-              Text(m.initial!,style:const TextStyle(fontFamily:'serif',fontSize:28))),
-          const SizedBox(width:16),
-          Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-            Text(m.displayTitle,style:Theme.of(context).textTheme.headlineMedium),
-            const Text('Local profile · No account required'),
-          ])),
-          IconButton(tooltip:'Edit display name',onPressed:_enabled?()=>_editName(m):null,icon:const Icon(Icons.edit_outlined)),
-        ]),
+        BoundPaper(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          Row(children:[
+            CircleAvatar(radius:34,backgroundColor:p.subtle,foregroundColor:p.action,
+              child:m.initial==null?const Icon(Icons.person_outline,size:30):
+                Padding(padding:const EdgeInsets.all(8),child:FittedBox(fit:BoxFit.scaleDown,
+                  child:Text(m.initial!,style:const TextStyle(fontFamily:'serif',fontSize:28))))),
+            const Spacer(),IconButton(tooltip:'Edit display name',onPressed:_enabled?()=>_editName(m):null,icon:const Icon(Icons.edit_outlined)),
+          ]),
+          const SizedBox(height:16),EditorialHeading(kicker:'THE AUTHOR',title:m.displayTitle,
+            description:'Local profile · No account required'),
+        ])),
         if(_notice!=null)Padding(padding:const EdgeInsets.only(top:16),child:Text(_notice!,style:TextStyle(color:p.error))),
         if(_busy)const LinearProgressIndicator(),
         const SizedBox(height:24),
-        Text('Your journey',style:Theme.of(context).textTheme.titleLarge),
+        Semantics(header:true,child:Text('Your journey',style:Theme.of(context).textTheme.titleLarge?.copyWith(fontFamily:'serif'))),
         const SizedBox(height:12),
-        JournalSurface(child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+        BoundPaper(child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
           for(final item in [('Journals',m.journalCount),('Saved pages',m.entryCount),('Days written',m.dayCount),('Favorites',m.favoriteCount)])
             Padding(padding:const EdgeInsets.symmetric(vertical:8),child:Row(children:[
-              Expanded(child:Text(item.$1)),
-              Text(item.$2.toString(),style:Theme.of(context).textTheme.titleLarge),
+              Expanded(child:Text(item.$1)),const SizedBox(width:12),
+              Text(item.$2.toString(),style:Theme.of(context).textTheme.titleLarge?.copyWith(fontFamily:'serif')),
             ])),
           const SizedBox(height:8),
           Text('Includes archived journals; excludes Trash. Days count original writing dates.',
             style:Theme.of(context).textTheme.bodySmall),
         ])),
         const SizedBox(height:24),
-        Text('Personalization',style:Theme.of(context).textTheme.titleLarge),
+        Semantics(header:true,child:Text('Personalization',style:Theme.of(context).textTheme.titleLarge?.copyWith(fontFamily:'serif'))),
         ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.bookmark_outline),
           title:const Text('Default journal'),subtitle:Text(m.defaultName??'Choose a journal each time'),
           trailing:const Icon(Icons.chevron_right),onTap:_enabled?()=>_chooseDefault(m):null),
@@ -148,10 +149,10 @@ class MetadataSettingsScreen extends StatelessWidget{
     body:ListenableBuilder(listenable:preferences,builder:(context,_){
       final p=preferences.value,enabled=preferences.available&&!preferences.busy;
       return JournalPage(child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-        Text('Make it yours',style:Theme.of(context).textTheme.headlineLarge),
-        const SizedBox(height:8),const Text('Your journal, in your own style.'),
+        const EditorialHeading(kicker:'YOUR PREFERENCES',title:'Make it yours',
+          description:'Your journal, in your own style.'),
         const SizedBox(height:24),
-        Text('Appearance',style:Theme.of(context).textTheme.titleLarge),
+        Semantics(header:true,child:Text('Appearance',style:Theme.of(context).textTheme.titleLarge?.copyWith(fontFamily:'serif'))),
         const SizedBox(height:12),
         JournalSurface(child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
           Wrap(spacing:8,runSpacing:8,children:[
@@ -167,7 +168,10 @@ class MetadataSettingsScreen extends StatelessWidget{
               selected:p.textSize==size,onSelected:enabled?(_){preferences.update(p.copyWith(textSize:size));}:null),
           ]),
           const SizedBox(height:12),
-          Text('A little room for your thoughts.',style:JournalTheme.reading(context,size:p.textSize)),
+          BoundPaper(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+            Text('Reading preview',style:Theme.of(context).textTheme.labelMedium),const SizedBox(height:8),
+            Text('A little room for your thoughts.',style:JournalTheme.reading(context,size:p.textSize)),
+          ])),
           const Divider(),
           SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Reduce motion'),
             subtitle:const Text('System accessibility preferences are always respected.'),
@@ -179,7 +183,7 @@ class MetadataSettingsScreen extends StatelessWidget{
           ],
         ])),
         const SizedBox(height:24),
-        Text('Privacy and recovery',style:Theme.of(context).textTheme.titleLarge),
+        Semantics(header:true,child:Text('Privacy and recovery',style:Theme.of(context).textTheme.titleLarge?.copyWith(fontFamily:'serif'))),
         const SizedBox(height:12),
         JournalSurface(child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
           const Row(children:[Icon(Icons.shield_outlined),SizedBox(width:12),Expanded(child:Text('Local encrypted storage'))]),
@@ -197,13 +201,13 @@ class MetadataSettingsScreen extends StatelessWidget{
           const Text('Screen capture protection is configured on Android. Use the shield in the main app bar to enable device-credential startup lock, lock now or erase local journal data. These QA controls are not biometric-bound and do not lock automatically in the background.'),
         ])),
         const SizedBox(height:24),
-        Text('Help and about',style:Theme.of(context).textTheme.titleLarge),
+        Semantics(header:true,child:Text('Help and about',style:Theme.of(context).textTheme.titleLarge?.copyWith(fontFamily:'serif'))),
         ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.auto_stories_outlined),title:const Text('Show app tour'),
           trailing:const Icon(Icons.chevron_right),onTap:()=>Navigator.push(context,MaterialPageRoute(
             builder:(ctx)=>OnboardingScreen(replay:true,onFinish:()=>Navigator.pop(ctx))))),
         ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.info_outline),title:const Text('About Navin Journal'),
           trailing:const Icon(Icons.chevron_right),onTap:()=>showAboutDialog(context:context,
-            applicationName:'Navin Journal',applicationVersion:'0.3.0 · QA',
+            applicationName:'Navin Journal',applicationVersion:'0.4.0 · QA candidate',
             children:[const Text('A private space for writing and remembering. This candidate is still in development.')])),
       ]));
     }));
