@@ -1,0 +1,30 @@
+# R08 — reliability and integration gate register
+
+Verified starting source: 4c012565c39fec572723eeb08e435923b466a771. APK03 and main preserved. Source-stage only; no build or test dispatch.
+
+## Active host versus fixture
+
+| Capability | Actual entry point | Remaining gate |
+| --- | --- | --- |
+| Welcome/book and refined screens | MetadataConsumerApp -> LivingBookLaunchGate -> FirstRunGate | Timing, phone/tablet, reduced motion |
+| Media | NAVIN_MEDIA_QA=true in planned build; MetadataConsumerVault mediaQa, MediaQaBackupService and restoreSpool | Compile, old vault upgrade/rollback, 50 MiB real device tests |
+| Google identity | NAVIN_AUTH_QA=true and configured signing preflight | Verify real identity and certificate; wrong-account testing |
+| Cloud sync | Schema-5 fixtures and gateway client; no native lease attachment | Active writer and migration, exact account/consent/root checks; real two-device QA |
+| Automatic backup | Schedule/execution fixtures; BackupScreen cloud port absent | Lifecycle binding, safe repeat cleanup, recovery enrollment, scheduler; no background claim |
+| Deletion | Retirement/purge drafts, local intent fixture | Explicit native reauth and service receipt delivery, provider quiescence, actual deletion UI |
+| Privacy | StartupPrivacy manual gate and suspend/local erase | Durable drafts across lock/kill, lifecycle leakage, uncertain erase recovery |
+
+## R08 execution order (scope frozen)
+1. Source contract reconciliation and compile/QA gate completeness. Native queued-request close and Dart post-await revocation corrected; backend contract job added to explicit QA workflow. This is not compilation proof.
+2. Actual local host reliability: durable editor draft ownership and resume, interrupted media/import/restore/erase and schema migration without unsafe fallback. Keep current working data path and do not migrate active production data.
+3. Cloud activation integration: prove exact host/native generation, lifecycle markers, recovery-key and schema-5 writer/backup contracts. Untracked/partial spool reconciliation, quota/retention, verified restore, retirement and transfer settlement. Keep disabled until evidence supports activation. No unattended background access by default.
+4. R09 integration evidence register: security, performance, accessibility, wrong-account, device compatibility, update signing, provider-free quotas/terms and rollback. Real provider SQL and storage verification remain separate from mock tests.
+5. R10 one explicit exact-head consolidated QA dispatch once founder authorizes. Targeted reruns on failures; no promotion or sensitive data until verified.
+
+## Remaining blockers
+- No local Dart/Flutter or native compilation evidence yet; authored test cases may have undiscovered defects.
+- Backend contract CI does not validate PostgreSQL RPC or Supabase Storage semantics. Need disposable database fixture + real authorized QA project before enabling any cloud routes.
+- Live host is not allowed to issue native cloud leases or schedule uploads yet; no successful cloud sync/backup/deletion claim.
+- External manual archives and old offline-device copies cannot be remotely guaranteed erased.
+- Whole-history rollback and unresolved physical transfer settlement remain security gates.
+- R07 close was source foundation only, not feature completion. Preserve precise status in the release checklist.

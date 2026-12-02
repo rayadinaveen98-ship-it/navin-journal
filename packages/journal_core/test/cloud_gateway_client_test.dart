@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:test/test.dart';
@@ -13,7 +14,13 @@ class Exchange implements CloudGatewayExchange {
   Map<String,dynamic>? request;
   Uint8List reply=Uint8List(0);
   void respond(Map<String,Object?> value){reply=Uint8List.fromList(utf8.encode(jsonEncode(value)));}
-  @override Future<bool> isCurrent(String id)async=>current&&id=='fixture-lease';
+  Completer<bool>? currentProbe;
+  int probes=0;
+  @override Future<bool> isCurrent(String id)async{
+    probes++;
+    if(probes==2&&currentProbe!=null)return currentProbe!.future;
+    return current&&id=='fixture-lease';
+  }
   @override Future<Uint8List> post({required String leaseId,required String path,
     required Uint8List body,required int maxResponseBytes})async{
     calls++;route=path;request=jsonDecode(utf8.decode(body)) as Map<String,dynamic>;
@@ -67,4 +74,19 @@ void main(){
     exchange.current=true;exchange.revokeAfter=false;exchange.reply=Uint8List(4097);
     await expectLater(client().lookup(op),throwsA(isA<CloudGatewayRejected>()));
   });
+  test('close while final native lease check is awaiting rejects receipt',()async{
+    final c=client();
+    exchange.respond({'status':'absent','revision':0});
+    exchange.currentProbe=Completer<bool>();
+    final result=c.lookup(op);
+    final assertion=expectLater(result,throwsA(isA<CloudGatewayRejected>()));
+    for(var i=0;i<10&&exchange.probes<2;i++){
+      await Future<void>.delayed(Duration.zero);
+    }
+    expect(exchange.probes,2);
+    c.close();
+    exchange.currentProbe!.complete(true);
+    await assertion;
+  });
+
 }

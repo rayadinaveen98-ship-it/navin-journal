@@ -94,8 +94,23 @@ jobs:
       - run: bash consumer_app/ci/prepare_android.sh
       - run: flutter test --reporter expanded --concurrency=1 --timeout=120s
         working-directory: _apk03_consumer
+  backend-contract:
+    needs: authorize
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.2.12
+      - name: Type-check and run fictional backend contracts without provider credentials
+        working-directory: backend/cloud_qa
+        run: |
+          deno --version
+          deno check *.ts
+          deno test --no-prompt *_test.ts
   consumer-debug-apk:
-    needs: [authorize, consumer-analysis, engine-regression, consumer-widget]
+    needs: [authorize, consumer-analysis, engine-regression, consumer-widget, backend-contract]
     if: needs.authorize.outputs.build == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 40

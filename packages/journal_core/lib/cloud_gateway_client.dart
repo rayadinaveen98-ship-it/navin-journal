@@ -62,12 +62,12 @@ class CloudGatewayClient implements CloudDispatchPort,CloudFeedPort {
     _busy=true;
     Uint8List? body,response;
     try{
-      if(!await exchange.isCurrent(leaseId))throw const CloudGatewayRejected();
+      if(!await exchange.isCurrent(leaseId)||_closed)throw const CloudGatewayRejected();
       final bytes=Uint8List.fromList(utf8.encode(jsonEncode(value)));body=bytes;
       if(bytes.isEmpty||bytes.length>maxJsonBytes)throw const CloudGatewayRejected();
       final reply=await exchange.post(leaseId:leaseId,path:path,body:bytes,maxResponseBytes:limit);
       response=reply;
-      if(_closed||!await exchange.isCurrent(leaseId)||reply.isEmpty||reply.length>limit){
+      if(_closed||!await exchange.isCurrent(leaseId)||_closed||reply.isEmpty||reply.length>limit){
         throw const CloudGatewayRejected();
       }
       final decoded=jsonDecode(utf8.decode(reply));
@@ -82,7 +82,7 @@ class CloudGatewayClient implements CloudDispatchPort,CloudFeedPort {
   }
   @override Future<List<CloudObjectRef>> ensureObjects(SealedCloudOperation op)async{
     _check(op.header.namespace);
-    if(op.header.objects.isNotEmpty||!await exchange.isCurrent(leaseId))throw const CloudGatewayRejected();
+    if(op.header.objects.isNotEmpty||!await exchange.isCurrent(leaseId)||_closed)throw const CloudGatewayRejected();
     return const [];
   }
   @override Future<void> commit(SealedCloudOperation op)async{
@@ -132,7 +132,7 @@ class CloudGatewayClient implements CloudDispatchPort,CloudFeedPort {
     try{
       final op=await CloudOperationCodec().parse(_record(r['operation'],{'header','ciphertext','sha256'}));
       _check(op.header.namespace);
-      if(!await exchange.isCurrent(leaseId))throw const CloudGatewayRejected();
+      if(!await exchange.isCurrent(leaseId)||_closed)throw const CloudGatewayRejected();
       return CloudFeedRow(head:head,sequence:sequence,operation:op);
     }catch(_){throw const CloudGatewayRejected();}
   }

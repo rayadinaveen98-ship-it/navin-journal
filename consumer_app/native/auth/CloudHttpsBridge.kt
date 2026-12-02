@@ -226,6 +226,9 @@ internal class CloudHttpsBridge(
         auth.removeAuthStateListener(accountListener)
         channel.setMethodCallHandler(null)
         active.getAndSet(null)?.disconnect()
-        executor.shutdownNow(); timer.shutdownNow()
+        // Do not discard a queued request: it owns a copied body and a
+        // pending MethodChannel reply. Let it enter runRequest, fail closed
+        // on the closed gate (or stopped timer), wipe and reject exactly once.
+        executor.shutdown(); timer.shutdownNow()
     }
 }
