@@ -55,11 +55,26 @@ export class SupabaseGatewayBackend implements GatewayBackend,BackupBackend{
   async reserve(uid:string,r:Reservation){return this.rpc("nj_cloud_reserve",{
     ...this.scope(uid,r),p_object:r.object,p_manifest_length:r.manifestLength,p_manifest_digest:r.manifestDigest,p_parts:r.parts});}
   async getReservation(uid:string,s:Scope,object:string){return this.rpc("nj_cloud_get_reservation",{...this.scope(uid,s),p_object:object});}
-  async createOnly(path:string,bytes:Uint8Array){
+  async createOnly(path:string,bytes:Uint8Array,owner:{uid:string;scope:Scope}){
     check((pathPattern.test(path)&&bytes.length>=29||backupPath.test(path)&&bytes.length>=1)&&bytes.length<=MAX_PART);
+    const s=owner.scope;
+    check(typeof owner.uid==="string"&&owner.uid.length>=1&&owner.uid.length<=128&&
+      /^[a-f0-9]{32}$/.test(s.vault)&&Number.isSafeInteger(s.epoch)&&s.epoch>=1&&s.epoch<=2147483647);
+    const prefix=(backupPath.test(path)?"backup/v1/":"v1/")+s.vault+"/"+s.epoch+"/";
+    check(path.startsWith(prefix));
+    // Never retry a ticket ID. A lost begin ACK leaves a conservative
+    // outstanding record but no write is attempted by this invocation.
+    const ticket=crypto.randomUUID().replaceAll("-","");
+    const args={...this.scope(owner.uid,s),p_ticket:ticket,p_path:path};
+    check(await this.rpc("nj_transfer_begin",args)===true);
+    // On any exception (including provider timeout or non-2xx) do NOT
+    // settle. An independent readback alone cannot prove no late writer.
     const response=await this.call("/storage/v1/object/"+bucket+"/"+path,"POST",bytes,
       {"Content-Type":"application/octet-stream","x-upsert":"false"});
     await response.body?.cancel();
+    // Only definitive completion of this exact physical write settles.
+    // If this RPC fails, retirement stays blocked until reconciliation.
+    check(await this.rpc("nj_transfer_finish",args)===true);
   }
   async readExact(path:string,length:number){
     check((pathPattern.test(path)&&length>=29||backupPath.test(path)&&length>=1)&&Number.isSafeInteger(length)&&length<=MAX_PART);

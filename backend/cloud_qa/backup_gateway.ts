@@ -66,7 +66,7 @@ export class BackupGatewayCore{
     check(await sha256(bytes)===x.expected.sha256);
     check(await this.db.authorize(x.uid,x.p.descriptor));
     // Published points are read-only; even a replay cannot recreate a lost part.
-    if(x.status==="reserved"){try{await this.db.createOnly(x.path,bytes);}catch{/* unknown; read independently */}}
+    if(x.status==="reserved"){try{await this.db.createOnly(x.path,bytes,{uid:x.uid,scope:x.p.descriptor});}catch{/* unknown; read independently */}}
     const saved=await this.db.readExact(x.path,x.expected.length);
     check(saved.length===x.expected.length&&await sha256(saved)===x.expected.sha256);
     check(await this.db.authorize(x.uid,x.p.descriptor));

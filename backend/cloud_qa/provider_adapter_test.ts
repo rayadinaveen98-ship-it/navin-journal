@@ -12,15 +12,33 @@ Deno.test("storage adapter uses fixed private path, no overwrite or redirects",a
   const calls:{url:string;init:RequestInit}[]=[];
   const bytes=new Uint8Array(29).fill(5);
   const backend=new SupabaseGatewayBackend("a".repeat(20),"mock.jwt.token",async(url,init)=>{
-    calls.push({url,init});return new Response(init.method==="GET"?bytes:JSON.stringify({}),{status:200});
+    calls.push({url,init});return new Response(init.method==="GET"?bytes:JSON.stringify(url.includes("/rpc/")?true:{}),{status:200});
   });
-  await backend.createOnly(path,bytes);
-  assert((calls[0].init.headers as Record<string,string>)["x-upsert"]==="false");
-  assert(calls[0].init.redirect==="error");
-  assert(calls[0].url.endsWith("/storage/v1/object/nj-cloud-qa/"+path));
+  const owner={uid:"fixture",scope:{vault:"1".repeat(32),epoch:1}};
+  await backend.createOnly(path,bytes,owner);
+  assert(calls[0].url.endsWith("/rpc/nj_transfer_begin"));
+  assert((calls[1].init.headers as Record<string,string>)["x-upsert"]==="false");
+  assert(calls[1].init.redirect==="error");
+  assert(calls[1].url.endsWith("/storage/v1/object/nj-cloud-qa/"+path));
+  assert(calls[2].url.endsWith("/rpc/nj_transfer_finish"));
+  assert(calls[0].init.body===calls[2].init.body);
   assert((await backend.readExact(path,29)).every(b=>b===5));
-  assert(calls[1].url.includes("/object/authenticated/nj-cloud-qa/"));
-  try{await backend.createOnly("../escape",bytes);throw new Error("unexpected success");}
+  assert(calls[3].url.includes("/object/authenticated/nj-cloud-qa/"));
+  try{await backend.createOnly("../escape",bytes,owner);throw new Error("unexpected success");}
   catch(e){assert(e instanceof Error&&e.message==="cloud request rejected");}
-  assert(calls.length===2);
+  assert(calls.length===4);
+});
+
+Deno.test("uncertain physical write retains outstanding ticket; no finish RPC",async()=>{
+  const owner={uid:"fixture",scope:{vault:"1".repeat(32),epoch:1}};
+  const path="v1/"+owner.scope.vault+"/1/"+"2".repeat(32)+"/part-000";
+  const calls:string[]=[];
+  const backend=new SupabaseGatewayBackend("a".repeat(20),"mock.jwt.token",async(url)=>{
+    calls.push(url);
+    if(url.endsWith("/rpc/nj_transfer_begin"))return new Response("true");
+    throw Error("fixture unknown write");
+  });
+  let rejected=false;
+  try{await backend.createOnly(path,new Uint8Array(29),owner);}catch{rejected=true;}
+  assert(rejected&&calls.length===2&&!calls.some(u=>u.endsWith("/rpc/nj_transfer_finish")));
 });

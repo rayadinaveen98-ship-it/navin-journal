@@ -127,7 +127,7 @@ export interface GatewayBackend {
   getReservation(uid:string,scope:Scope,object:string):Promise<unknown>;
   // Atomic create-only; already-exists and uncertain outcomes require
   // independent exact readback. Never overwrite or accept a user path.
-  createOnly(path:string,bytes:Uint8Array):Promise<void>;
+  createOnly(path:string,bytes:Uint8Array,owner:{uid:string;scope:Scope}):Promise<void>;
   readExact(path:string,length:number):Promise<Uint8Array>;
   // Record a per-part readback receipt under an active epoch and same
   // reservation. Finalize only when all receipts match; adapter pending.
@@ -166,7 +166,7 @@ export class CloudGatewayCore {
     const expected=reservedPath(r,index);
     const bytes=await readBounded(body,MAX_PART,expected.length);
     check(await sha256(bytes)===expected.digest);
-    try{await this.db.createOnly(expected.path,bytes);}catch{/* unknown outcome: read back, never overwrite */}
+    try{await this.db.createOnly(expected.path,bytes,{uid,scope:s});}catch{/* unknown outcome: read back, never overwrite */}
     const saved=await this.db.readExact(expected.path,expected.length);
     check(saved.length===expected.length&&await sha256(saved)===expected.digest);
     // Recheck identity/enrollment before recording verified result. An
