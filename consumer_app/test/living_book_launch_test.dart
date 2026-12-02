@@ -23,6 +23,9 @@ void main(){
     await tester.pump(const Duration(milliseconds:399));
     expect(builds,0);
     await tester.pump(const Duration(milliseconds:1));
+    // Allow a display frame for ticker completion and destination rebuild.
+    // The strict 3399 ms no-destination assertion above remains unchanged.
+    await tester.pump(const Duration(milliseconds:16));
     expect(find.text('private gate'),findsOneWidget);
     expect(tester.takeException(),isNull);
   });
@@ -43,6 +46,7 @@ void main(){
     await tester.pumpWidget(host(destination:destination));
     await tester.pump();
     await tester.pump(LivingBookLaunchGate.duration);
+    await tester.pump(const Duration(milliseconds:16));
     expect(find.text('home'),findsOneWidget);
     await tester.pumpWidget(host(dark:true,destination:destination));
     await tester.pump();

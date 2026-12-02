@@ -19,7 +19,7 @@ ArchiveMediaRecord record(String id,int length,{bool retired=false})=>ArchiveMed
   name:'Fixture.wav',mime:'audio/wav',retired:retired);
 MediaRead reader(Uint8List bytes){
   var offset=0;
-  return (maximum)async{
+  return (int maximum)async{
     expect(maximum,lessThanOrEqualTo(ChunkedMediaCodec.chunkBytes));
     final end=math.min(bytes.length,offset+math.min(maximum,17031));
     final part=Uint8List.fromList(bytes.sublist(offset,end));offset=end;return part;

@@ -10,7 +10,7 @@ MediaBlobIdentity id(int size,{String entryId=entry,String attachmentId=attachme
 Uint8List key()=>Uint8List.fromList(List.generate(32,(i)=>i+1));
 MediaRead reader(Uint8List value,{int split=32768}){
   var offset=0;
-  return (maximum)async{
+  return (int maximum)async{
     final end=math.min(value.length,offset+math.min(maximum,split));
     final next=Uint8List.fromList(value.sublist(offset,end));
     offset=end;return next;

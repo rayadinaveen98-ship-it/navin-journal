@@ -35,3 +35,6 @@ Reviewed source parent: 65641d36fcbc7a95cb6afec21953ce6ad0dc3272. This review co
 - Physical QA, security/privacy/accessibility/performance acceptance, explicit founder approval. No sensitive content or stable release until gates met.
 
 No extra paid service, backend deployment, scope removal, or CI run authorized in this source review.
+
+## R10 attempt 01 — 2026-12-02
+Run 46879672697 at 97995c5: authorization, autosave and recovery archive jobs passed. Core analysis had nonconstant conditional list, numeric test-reader types and warnings; dependent editor/widget tests could not compile. Consumer analysis had seven warnings. Two launch tests failed at the exact 3400ms tick; allow one rendering frame after strict 3399ms assertion, preserve actual animation duration. Backend TypeScript literal narrowing test fixed separately at 06aa268. Batch correct logged source findings before next exact-head request; no test suppression or feature removal. Full new exact-source run required by current gate after source changes; do not rerun old failing commit or claim pass transfer.

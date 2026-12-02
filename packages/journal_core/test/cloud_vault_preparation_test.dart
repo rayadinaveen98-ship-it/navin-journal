@@ -2,7 +2,6 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:test/test.dart';
 import 'package:navin_journal_core/journal_vault.dart';
-import 'package:navin_journal_core/chunked_media_codec.dart';
 import 'package:navin_journal_core/encrypted_media_store.dart';
 import 'package:navin_journal_encrypted_spike/encrypted_journal_spike.dart';
 

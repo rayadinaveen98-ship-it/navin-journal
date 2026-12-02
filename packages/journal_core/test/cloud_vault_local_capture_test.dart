@@ -11,7 +11,6 @@ import 'dart:typed_data';
 import 'package:test/test.dart';
 import 'package:navin_journal_core/journal_vault.dart';
 import 'package:navin_journal_recovery_archive_spike/recovery_archive.dart';
-import 'package:navin_journal_core/chunked_media_codec.dart';
 import 'package:navin_journal_core/encrypted_media_store.dart';
 import 'package:navin_journal_core/cloud_inbound.dart';
 import 'package:navin_journal_core/cloud_dispatcher.dart';

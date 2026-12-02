@@ -198,12 +198,12 @@ class CloudVaultConflictFixture {
               rebased=await CloudOperationCodec().seal(CloudOperationHeader(namespace:namespace,
                 operationId:newOperationId,targetId:h.targetId,expectedRevision:h.expectedRevision+1,objects:[]),secret,bytes);
             }finally{bytes.fillRange(0,bytes.length,0);}
-            final size=utf8.encode(jsonEncode(rebased!.toMap())).length;
+            final size=utf8.encode(jsonEncode(rebased.toMap())).length;
             final other=db.select('SELECT COALESCE(SUM(length(CAST(wire AS BLOB))),0) AS bytes FROM cloud_local_capture WHERE target_id!=?',[h.targetId]).single['bytes'] as int;
             if(size>CloudOperationCodec.maxWireBytes||other+size>16*1024*1024)throw const CloudInboundRejected();
           }
           const journalWrites=[('revisions','INSERT'),('entries','UPDATE'),('entry_annotations','INSERT')];
-          const cloudWrites=[('cloud_entry_map','UPDATE'),('cloud_inbox_receipt','INSERT'),('cloud_checkpoint','UPDATE'),
+          final cloudWrites=[('cloud_entry_map','UPDATE'),('cloud_inbox_receipt','INSERT'),('cloud_checkpoint','UPDATE'),
             ('cloud_retired_capture','INSERT'),('cloud_local_capture','DELETE'),('cloud_inbox_blocked','DELETE'),
             if(rebased!=null)('cloud_local_capture','INSERT')];
           for(final (table,op) in journalWrites){_helper._unfreeze(db,table,op,false);}

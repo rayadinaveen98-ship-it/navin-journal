@@ -76,7 +76,7 @@ class _CloudBackupPanelState extends State<CloudBackupPanel> {
     final p=JournalPalette.of(context),port=widget.port,v=_view;
     final available=port!=null&&v!=null&&v.available&&widget.enabled;
     final controls=available&&!_busy;
-    final preferences=controls&&v?.pending==false;
+    final preferences=controls&&!v.pending;
     return JournalSurface(child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
       ExcludeSemantics(child:Icon(Icons.cloud_outlined,color:p.action,size:30)),
       const SizedBox(height:12),
@@ -93,7 +93,7 @@ class _CloudBackupPanelState extends State<CloudBackupPanel> {
       if(port!=null)...[
         const SizedBox(height:16),
         Semantics(liveRegion:true,child:Text(_message??(!available?
-          'Cloud status unavailable':v!.pending?'Backup confirmation pending':'Last verified backup: '+_date(context,v.lastVerifiedAt)),
+          'Cloud status unavailable':v.pending?'Backup confirmation pending':'Last verified backup: '+_date(context,v.lastVerifiedAt)),
           style:TextStyle(color:p.secondary))),
         if(_busy)const Padding(padding:EdgeInsets.symmetric(vertical:12),child:LinearProgressIndicator()),
         if(v!=null&&available)...[
@@ -107,15 +107,15 @@ class _CloudBackupPanelState extends State<CloudBackupPanel> {
                 BackupFrequency.daily=>'Every 24 hours when unlocked and connected',
                 BackupFrequency.weekly=>'Every seven days when unlocked and connected'}),
               onChanged:preferences?(next){
-                if(next!=null)_perform(port!,()=>port.configure(next,v.wifiOnly),expectedFrequency:next,expectedWifi:v.wifiOnly);
+                if(next!=null)_perform(port,()=>port.configure(next,v.wifiOnly),expectedFrequency:next,expectedWifi:v.wifiOnly);
               }:null),
           SwitchListTile(contentPadding:EdgeInsets.zero,value:v.wifiOnly,title:const Text('Wi-Fi only'),
-            onChanged:preferences?(next)=>_perform(port!,()=>port.configure(v.frequency,next),
+            onChanged:preferences?(next)=>_perform(port,()=>port.configure(v.frequency,next),
               expectedFrequency:v.frequency,expectedWifi:next):null),
           if(v.nextDueAt!=null&&!v.pending)Text('Next eligible: '+_date(context,v.nextDueAt)),
           const SizedBox(height:12),
           JournalAction(label:v.pending?'Check unfinished backup':'Back up now',
-            onPressed:controls?()=>_perform(port!,port.runOrReconcile):null),
+            onPressed:controls?()=>_perform(port,port.runOrReconcile):null),
         ],
         if(!available&&!_busy)JournalAction(label:'Check cloud status',secondary:true,
           onPressed:widget.enabled?_reload:null),

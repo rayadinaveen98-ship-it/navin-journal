@@ -362,7 +362,7 @@ class MetadataConsumerVault implements FirstRunPort {
             operationId:operation,recoveryKey:recovery,destinationKey:key,vaultId:vaultId);
         }finally{key.destroy();}
       }finally{raw.fillRange(0,raw.length,0);}
-      if(prepared==null||prepared['candidatePath']!=target.path||
+      if(prepared['candidatePath']!=target.path||
         !await _absent(_active(root).path))throw StateError('Unexpected candidate');
       // Reopen via the actual device wrapper, never the original raw DEK.
       final envelope=await coordinator.readEnvelope();
