@@ -165,6 +165,31 @@ class ChunkedMediaCodec {
     finally{_wipe(owned);}
   }
 
+  /// Authenticate one complete encrypted record from a previously pinned
+  /// header/generation. This alone is NOT proof of whole-object integrity.
+  /// Callers must first verify full ciphertext against the authoritative
+  /// manifest and pin record digests. Returned plaintext is caller-owned.
+  Future<Uint8List> decryptRecord({required MediaBlobIdentity identity,
+    required Uint8List mediaKey,required Uint8List header,required int index,
+    required Uint8List record}) async{
+    if(mediaKey.length!=32||!_matchesHeader(header,identity)||
+      index<0||index>=identity.chunkCount)throw const MediaCodecRejected();
+    final length=math.min(chunkBytes,identity.plaintextLength-index*chunkBytes);
+    if(record.length!=length+recordOverhead)throw const MediaCodecRejected();
+    final owned=Uint8List.fromList(mediaKey);
+    List<int>? plain;
+    try{
+      plain=await _cipher.decrypt(SecretBox(
+        Uint8List.sublistView(record,12,12+length),
+        nonce:Uint8List.sublistView(record,0,12),
+        mac:Mac(Uint8List.sublistView(record,12+length))),
+        secretKey:SecretKey(owned),aad:_aad(header,identity,index,length));
+      if(plain.length!=length)throw const MediaCodecRejected();
+      return Uint8List.fromList(plain);
+    }catch(_){throw const MediaCodecRejected();}
+    finally{_wipe(owned);if(plain!=null)_wipe(plain);}
+  }
+
   /// A complete pass with no plaintext retention by the sink. Only use to
   /// authenticate an immutable candidate; do not infer atomicity or fsync.
   Future<void> verify({required MediaBlobIdentity identity,

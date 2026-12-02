@@ -60,6 +60,20 @@ class MetadataFixtureStore {
     await attachPublished(record:manifest.toMap(),expectedVersion:expectedVersion);
   }
 
+  Future<VerifiedMediaReader> openMediaReaderFixture(String entryId,String id)async{
+    final media=mediaFixture;
+    if(media==null)throw const JournalUnavailable();
+    final inspection=await MediaCatalogMigration.inspectFixture(path:path,key:key,
+      media:media,verifyFiles:false);
+    final entries=(inspection.textMetadata['entries'] as List).where((e)=>e['id']==entryId).toList();
+    if(entries.length!=1||entries.single['deletedAtMs']!=null)throw const JournalUnavailable();
+    final journals=(inspection.textMetadata['journals'] as List).where((j)=>j['id']==entries.single['journalId']).toList();
+    if(journals.length!=1||journals.single['deletedAtMs']!=null)throw const JournalUnavailable();
+    final matches=inspection.manifests.where((m)=>m['attachmentId']==id&&m['entryId']==entryId).toList();
+    if(matches.length!=1)throw const JournalUnavailable();
+    return media.openVerifiedReader(matches.single);
+  }
+
   Future<void> streamMediaFixture({required String entryId,required String id,
     required MediaWrite sink}) async{
     final media=mediaFixture;

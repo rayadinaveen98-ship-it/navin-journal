@@ -55,3 +55,5 @@ R05-C2 (2026-12-02): schema4 fixture worker, text CAS, manifest projection, tran
 R05-D1 (2026-12-02): Android SAF bounded session bridge and Dart stream port staged; four mock tests authored, not run. Known-size-only, 50 MiB cap/256 KiB pull, image bounds preflight, exact EOF and close. No active UI or worker connection, no playback update; next D2. Existing 2 MiB path unchanged. No CI.
 
 R05-D2a (2026-12-02): fixture worker bounded stream import/read handshake, live CAS import and authenticated sequential read, Flutter adapter staged; two tests authored, not run. D2b image preview and seekable audio playback pending; existing 2 MiB UI remains. No CI or activation.
+
+R05-D2b-1 (2026-12-02): verified seekable media reader, pinned encrypted record digests, single worker session and range RPC staged; two tests authored, not run. Next D2b-2 Android decoder and player adapter. No active app change/CI.

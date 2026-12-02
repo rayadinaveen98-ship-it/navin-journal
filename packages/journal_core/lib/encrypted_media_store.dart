@@ -210,6 +210,52 @@ class EncryptedMediaStore {
     }
   });
 
+  /// Open one pinned read session under the caller's exclusive vault lease.
+  /// Hold the same file descriptor for all reads. Every chunk digest is
+  /// pinned during full verification, preventing later in-place substitution.
+  Future<VerifiedMediaReader> openVerifiedReader(Map<String,Object?> record)async{
+    if(_busy)throw const MediaStoreRejected();
+    _busy=true;
+    RandomAccessFile? handle;
+    Uint8List? key;
+    try{
+      await _checkRoot();
+      final m=await MediaFileManifest.authenticate(record,keys);
+      final file=_file(m.identity);
+      if(await FileSystemEntity.type(file.path,followLinks:false)!=FileSystemEntityType.file){
+        throw const MediaStoreRejected();
+      }
+      final opened=await file.open(mode:FileMode.read);
+      handle=opened;
+      final owned=keys._blobCopy();key=owned;
+      if(await opened.length()!=m.identity.encodedLength)throw const MediaStoreRejected();
+      final header=await opened.read(ChunkedMediaCodec.headerBytes);
+      if(header.length!=ChunkedMediaCodec.headerBytes)throw const MediaStoreRejected();
+      final hash=Sha256().newHashSink(),pins=<String>[];
+      try{
+        hash.add(header);
+        for(var i=0;i<m.identity.chunkCount;i++){
+          final size=math.min(ChunkedMediaCodec.chunkBytes,
+            m.identity.plaintextLength-i*ChunkedMediaCodec.chunkBytes);
+          final bytes=await opened.read(size+ChunkedMediaCodec.recordOverhead);
+          if(bytes.length!=size+ChunkedMediaCodec.recordOverhead)throw const MediaStoreRejected();
+          hash.add(bytes);
+          pins.add(_hex((await Sha256().hash(bytes)).bytes));
+          final plain=await ChunkedMediaCodec().decryptRecord(identity:m.identity,
+            mediaKey:owned,header:header,index:i,record:bytes);
+          plain.fillRange(0,plain.length,0);
+        }
+        if((await opened.read(1)).isNotEmpty)throw const MediaStoreRejected();
+      }finally{hash.close();}
+      if(!_equal(_hex((await hash.hash()).bytes),m.cipherSha256))throw const MediaStoreRejected();
+      return VerifiedMediaReader._(m,opened,owned,header,pins,()=>_busy=false);
+    }catch(_){
+      key?.fillRange(0,key.length,0);
+      try{await handle?.close();}finally{_busy=false;}
+      rethrow;
+    }
+  }
+
   /// Independent plaintext equivalence check against an authenticated legacy
   /// attachment digest. No plaintext is retained or exported.
   Future<void> verifyLegacyPlaintext(Map<String,Object?> record,String expectedBase64Sha256)=>_exclusive(()async{
@@ -234,4 +280,57 @@ class EncryptedMediaStore {
     }
     names.sort();return List<String>.unmodifiable(names);
   });
+}
+
+
+/// Single verified file descriptor; no plaintext cache or temporary file.
+/// One range at a time, at most 256 KiB result and two decoded chunks.
+/// Must be closed before releasing lease, locking vault or mutating catalog.
+class VerifiedMediaReader {
+  VerifiedMediaReader._(this.manifest,this._handle,this._key,this._header,
+    this._pins,this._release);
+  final MediaFileManifest manifest;
+  final RandomAccessFile _handle;
+  final Uint8List _key,_header;
+  final List<String> _pins;
+  final void Function() _release;
+  bool _busy=false,_closed=false;
+  int get length=>manifest.identity.plaintextLength;
+  Future<Uint8List> readAt(int offset,int maximum)async{
+    if(_closed||_busy||offset<0||offset>length||maximum<1||
+      maximum>ChunkedMediaCodec.chunkBytes)throw const MediaStoreRejected();
+    if(offset==length)return Uint8List(0);
+    _busy=true;
+    final output=Uint8List(math.min(maximum,length-offset));
+    try{
+      var written=0;
+      while(written<output.length){
+        final position=offset+written,index=position~/ChunkedMediaCodec.chunkBytes;
+        final within=position%ChunkedMediaCodec.chunkBytes;
+        final size=math.min(ChunkedMediaCodec.chunkBytes,length-index*ChunkedMediaCodec.chunkBytes);
+        await _handle.setPosition(ChunkedMediaCodec.headerBytes+
+          index*(ChunkedMediaCodec.chunkBytes+ChunkedMediaCodec.recordOverhead));
+        final bytes=await _handle.read(size+ChunkedMediaCodec.recordOverhead);
+        if(bytes.length!=size+ChunkedMediaCodec.recordOverhead||
+          !_equal(_hex((await Sha256().hash(bytes)).bytes),_pins[index])){
+          throw const MediaStoreRejected();
+        }
+        final plain=await ChunkedMediaCodec().decryptRecord(identity:manifest.identity,
+          mediaKey:_key,header:_header,index:index,record:bytes);
+        try{
+          final count=math.min(plain.length-within,output.length-written);
+          output.setRange(written,written+count,plain,within);
+          written+=count;
+        }finally{plain.fillRange(0,plain.length,0);}
+      }
+      return output;
+    }catch(_){output.fillRange(0,output.length,0);rethrow;}
+    finally{_busy=false;}
+  }
+  Future<void> close()async{
+    if(_closed)return;
+    if(_busy)throw const MediaStoreRejected();
+    _closed=true;_key.fillRange(0,_key.length,0);
+    try{await _handle.close();}finally{_release();}
+  }
 }

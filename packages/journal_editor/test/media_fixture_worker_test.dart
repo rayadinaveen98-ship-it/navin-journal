@@ -103,6 +103,39 @@ void main(){
     await worker!.close();worker=await open();
     expect((await worker!.entry(entry))['attachments'],hasLength(1));
   });
+  test('verified range reader supports seek and blocks catalog mutations',()async{
+    worker=await open();
+    final length=ChunkedMediaCodec.chunkBytes+37;
+    var offset=0;
+    await worker!.importMediaFixture(id:nextId,entryId:entry,expectedVersion:1,
+      name:'Seek.wav',mime:'audio/wav',length:length,read:(maximum)async{
+        final count=(length-offset)<maximum?length-offset:maximum;
+        final bytes=Uint8List.fromList(List.generate(count,(i)=>(offset+i)%251));
+        offset+=count;return bytes;
+      });
+    final info=await worker!.openMediaReaderFixture(entry,nextId);
+    expect(info['length'],length);expect(worker!.busy,isTrue);
+    await expectLater(worker!.catalog(),throwsA(isA<MetadataWorkerUnavailable>()));
+    final start=ChunkedMediaCodec.chunkBytes-12;
+    expect(await worker!.readMediaAtFixture(start,32),
+      List.generate(32,(i)=>(start+i)%251));
+    expect(await worker!.readMediaAtFixture(0,11),List.generate(11,(i)=>i));
+    expect(await worker!.readMediaAtFixture(length,1),isEmpty);
+    await worker!.closeMediaReaderFixture();
+    expect(worker!.busy,isFalse);
+    expect((await worker!.entry(entry))['attachments'],hasLength(2));
+  });
+  test('pinned reader rejects mutation after verification',()async{
+    worker=await open();
+    await worker!.openMediaReaderFixture(entry,attachment);
+    final file=File(mediaDir.path+'/'+attachment+'.njm');
+    final corrupted=await file.readAsBytes();
+    corrupted[ChunkedMediaCodec.headerBytes+12]^=1;
+    await file.writeAsBytes(corrupted,flush:true);
+    await expectLater(worker!.readMediaAtFixture(0,1),throwsA(isA<MetadataWorkerUnknownAcknowledgement>()));
+    expect(worker!.requiresReopen,isTrue);
+    await worker!.close();worker=null;
+  });
   test('page purge retires references atomically while encrypted files remain',()async{
     worker=await open();
     final version=await worker!.changeEntry({'entryId':entry,'expectedVersion':1,

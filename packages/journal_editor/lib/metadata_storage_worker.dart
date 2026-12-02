@@ -35,9 +35,10 @@ class MetadataStorageWorker {
   final Future<void> _exited;
   bool _busy = false, _closed = false, _poisoned = false;
   final bool mediaFixture;
+  bool _mediaReaderOpen=false;
   MetadataStorageWorker._(this._commands, this._exitPort, this._exited,{required this.mediaFixture});
   bool get requiresReopen => _poisoned;
-  bool get busy => _busy;
+  bool get busy => _busy||_mediaReaderOpen;
 
   static Future<MetadataStorageWorker> open(String path, {required TestVaultKey key}) => _open(path,key:key);
   /// Fixture only; caller owns the exclusive vault lease and verified root.
@@ -71,7 +72,7 @@ class MetadataStorageWorker {
   }
 
   Future<Object?> _call(String action, Map<String,Object?> fields,{Duration timeout=const Duration(seconds:60)}) async {
-    if (_closed || _poisoned || _busy) throw const MetadataWorkerUnavailable();
+    if (_closed || _poisoned || _busy || (_mediaReaderOpen && action!='media_read_at' && action!='media_reader_close')) throw const MetadataWorkerUnavailable();
     _busy = true;
     final reply = ReceivePort();
     try {
@@ -177,6 +178,28 @@ class MetadataStorageWorker {
     }finally{ended=true;await subscription.cancel();port.close();}
   }
 
+  /// Fixture preview session. Locks out every other worker command until
+  /// closed, so catalog retirement/lock/erase cannot race the reader.
+  Future<Map<String,dynamic>> openMediaReaderFixture(String entryId,String id)async{
+    if(!mediaFixture||_mediaReaderOpen)throw const MetadataWorkerUnavailable();
+    final result=await _call('media_reader_open',{'entryId':entryId,'id':id},
+      timeout:const Duration(minutes:5));
+    _mediaReaderOpen=true;
+    return Map<String,dynamic>.from(result as Map);
+  }
+  Future<Uint8List> readMediaAtFixture(int offset,int maximum)async{
+    if(!_mediaReaderOpen||offset<0||maximum<1||maximum>ChunkedMediaCodec.chunkBytes){
+      throw const MetadataWorkerUnavailable();
+    }
+    final result=await _call('media_read_at',{'offset':offset,'maximum':maximum});
+    return (result as TransferableTypedData).materialize().asUint8List();
+  }
+  Future<void> closeMediaReaderFixture()async{
+    if(!_mediaReaderOpen)return;
+    await _call('media_reader_close',{});
+    _mediaReaderOpen=false;
+  }
+
   Future<void> attachPublishedFixture(Map<String,Object?> manifest,int expectedVersion) async{
     if(!mediaFixture)throw const MetadataWorkerUnavailable();
     await _call('attach_published',{'manifest':Map<String,Object?>.of(manifest),'expectedVersion':expectedVersion});
@@ -230,6 +253,7 @@ Future<void> _metadataLoop(List<Object?> init) async {
   final raw = (init[2] as TransferableTypedData).materialize().asUint8List();
   TestVaultKey? key;
   MediaVaultKeys? mediaKeys;
+  VerifiedMediaReader? reader;
   ReceivePort? commands;
   try {
     final ownedKey = TestVaultKey.fromBytes(raw);
@@ -260,7 +284,24 @@ Future<void> _metadataLoop(List<Object?> init) async {
       if (reply is! SendPort) continue;
       try {
         final data = Map<String,Object?>.from(request[2] as Map);
-        final result = await _dispatchMetadata(store,action as String,data);
+        Object? result;
+        if(action=='media_reader_open'){
+          if(reader!=null)throw const JournalUnavailable();
+          final opened=await store.openMediaReaderFixture(data['entryId'] as String,data['id'] as String);
+          reader=opened;
+          result={'length':opened.length,'mime':opened.manifest.mime,'name':opened.manifest.name};
+        }else if(action=='media_read_at'){
+          final current=reader;
+          if(current==null)throw const JournalUnavailable();
+          final bytes=await current.readAt(data['offset'] as int,data['maximum'] as int);
+          try{result=TransferableTypedData.fromList([bytes]);}
+          finally{bytes.fillRange(0,bytes.length,0);}
+        }else if(action=='media_reader_close'){
+          await reader?.close();reader=null;
+        }else{
+          if(reader!=null)throw const JournalUnavailable();
+          result=await _dispatchMetadata(store,action as String,data);
+        }
         reply.send({'ok':true,'value':result});
       } on JournalConflict {
         reply.send({'ok':false,'code':'conflict'});
@@ -269,7 +310,7 @@ Future<void> _metadataLoop(List<Object?> init) async {
       }
     }
   } catch (_) { ready.send(null); }
-  finally { raw.fillRange(0,raw.length,0); key?.destroy(); mediaKeys?.destroy(); commands?.close(); }
+  finally { try{await reader?.close();}finally{raw.fillRange(0,raw.length,0); key?.destroy(); mediaKeys?.destroy(); commands?.close();} }
 }
 
 Future<Object?> _dispatchMetadata(MetadataFixtureStore s,String action,Map<String,Object?> d) async {
