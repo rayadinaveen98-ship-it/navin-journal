@@ -67,7 +67,8 @@ class CloudVaultDispatchFixture {
         final h=operation.header;
         final head=db.select('SELECT operation_id FROM cloud_local_capture WHERE target_id=? ORDER BY local_version LIMIT 1',[h.targetId]).single;
         final map=db.select('SELECT remote_revision FROM cloud_entry_map WHERE target_id=?',[h.targetId]).single;
-        final eligible=head['operation_id']==operationId&&map['remote_revision']==h.expectedRevision;
+        final eligible=head['operation_id']==operationId&&map['remote_revision']==h.expectedRevision&&
+          db.select('SELECT singleton FROM cloud_inbox_blocked').isEmpty;
         db.execute('COMMIT');
         if(!eligible)return CloudDispatchResult.retryDeferred;
       }finally{db.close();}

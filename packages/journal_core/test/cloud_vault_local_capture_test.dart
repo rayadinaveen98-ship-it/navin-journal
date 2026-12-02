@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:convert';
 import 'dart:typed_data';
 import 'package:test/test.dart';
 import 'package:navin_journal_core/journal_vault.dart';
@@ -207,6 +208,48 @@ void main(){
     expect(port.commits,0);
     expect((await open().readCapture(id2,secret))!.digest,second.digest);
     expect((await inspect())['metadata']['entries'][0]['body'],'Second offline');
+  });
+
+  test('competing feed is durably latched and freezes dispatch without discarding pending edits',()async{
+    final helper=CloudVaultInboundFixture(path:path,key:key,media:media,namespace:ns);
+    final base=await helper.baseDigest(target);
+    final first=await save();
+    final second=await save(operationId:id2,version:2,body:'Second offline');
+    final remote=await CloudOperationCodec().seal(CloudOperationHeader(namespace:ns,
+      operationId:'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee',targetId:target,expectedRevision:0,objects:[]),secret,
+      Uint8List.fromList(utf8.encode(jsonEncode({'format':'NJR-RICH-EDIT-1','baseDigest':base,
+        'title':'Remote','body':'Remote body','eventAtMs':null,'mood':null,'tags':[],
+        'favorite':false,'spans':[]}))));
+    final receiver=CloudInboundCoordinator(namespace:ns,feed:Feed(remote),store:helper,recoverySecret:secret);
+    try{expect(await receiver.step(),CloudInboundResult.conflictBlocked);
+      expect(await receiver.step(),CloudInboundResult.conflictBlocked);}finally{receiver.close();}
+    final reopened=CloudVaultInboundFixture(path:path,key:key,media:media,namespace:ns);
+    expect((await reopened.readBlocked(secret))!.bytes,remote.bytes);
+    await expectLater(reopened.readBlocked(Uint8List(32)),throwsA(isA<CloudOperationRejected>()));
+    expect((await open().readCapture(id,secret))!.digest,first.digest);
+    expect((await open().readCapture(id2,secret))!.digest,second.digest);
+    final port=DispatchPort();
+    expect(await CloudVaultDispatchFixture(capture:open(),port:port).step(id,secret),CloudDispatchResult.retryDeferred);
+    expect(port.commits,0);
+    final state=await inspect();
+    expect(state['metadata']['entries'][0]['body'],'Second offline');
+    expect(state['checkpoint']['cursor'],0);
+  });
+  test('fault while latching conflict rolls back and permits exact retry',()async{
+    final first=await save();
+    final remote=await CloudOperationCodec().seal(CloudOperationHeader(namespace:ns,
+      operationId:'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee',targetId:target,expectedRevision:0,objects:[]),secret,
+      Uint8List.fromList(utf8.encode('unsupported fixture mutation')));
+    final failed=CloudVaultInboundFixture(path:path,key:key,media:media,namespace:ns,
+      injectFailure:(p){if(p=='after_conflict_latch')throw StateError('fixture');});
+    final receiver=CloudInboundCoordinator(namespace:ns,feed:Feed(remote),store:failed,recoverySecret:secret);
+    try{expect(await receiver.step(),CloudInboundResult.uncertain);}finally{receiver.close();}
+    final reopened=CloudVaultInboundFixture(path:path,key:key,media:media,namespace:ns);
+    expect(await reopened.readBlocked(secret),isNull);
+    expect((await open().readCapture(id,secret))!.digest,first.digest);
+    final retry=CloudInboundCoordinator(namespace:ns,feed:Feed(remote),store:reopened,recoverySecret:secret);
+    try{expect(await retry.step(),CloudInboundResult.conflictBlocked);}finally{retry.close();}
+    expect((await reopened.readBlocked(secret))!.digest,remote.digest);
   });
 
 }

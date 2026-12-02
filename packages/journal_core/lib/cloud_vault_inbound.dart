@@ -67,6 +67,27 @@ class CloudVaultInboundFixture implements CloudInboundStore {
     }finally{db.close();}
   }
 
+  /// Independently read the exact blocked ciphertext. Authenticate before
+  /// exposing it to a trusted fixture caller; no cleartext is persisted.
+  /// Unsupported typed operations can still be inspected as ciphertext.
+  Future<SealedCloudOperation?> readBlocked(Uint8List recoverySecret)async{
+    if(recoverySecret.length!=32)throw const CloudInboundRejected();
+    final secret=Uint8List.fromList(recoverySecret);
+    Database? handle;
+    try{
+      final db=_open(true);handle=db;
+      db.execute('BEGIN');_verify(db);
+      final rows=db.select('SELECT * FROM cloud_inbox_blocked');
+      if(rows.isEmpty){db.execute('COMMIT');return null;}
+      final row=rows.single;
+      final op=await CloudOperationCodec().parse(jsonDecode(row['wire'] as String) as Map<String,dynamic>);
+      if(op.digest!=row['digest']||op.header.operationId!=row['operation_id'])throw const CloudInboundRejected();
+      final clear=await CloudOperationCodec().open(op,secret,namespace);
+      clear.fillRange(0,clear.length,0);
+      db.execute('COMMIT');return op;
+    }finally{handle?.close();secret.fillRange(0,secret.length,0);}
+  }
+
   /// Test-only base fingerprint; never transmit it outside encrypted payload.
   Future<String> baseDigest(String target)async{
     final db=_open(true);
@@ -131,7 +152,26 @@ class CloudVaultInboundFixture implements CloudInboundStore {
         final captures=db.select('SELECT * FROM cloud_local_capture WHERE target_id=? OR operation_id=?',
           [h.targetId,h.operationId]);
         final blocked=db.select('SELECT * FROM cloud_inbox_blocked');
-        if(captures.isNotEmpty){
+        if(blocked.isNotEmpty){
+          final previous=blocked.single;
+          if(previous['sequence']!=row.sequence||previous['operation_id']!=h.operationId||
+            previous['digest']!=operation.digest||previous['wire']!=wire||
+            row.head<(previous['head'] as int))throw const CloudInboundRejected();
+          _unfreeze(db,'cloud_inbox_blocked','UPDATE',true);
+          db.execute('UPDATE cloud_inbox_blocked SET head=? WHERE singleton=1',[row.head]);
+          _refreeze(db,'cloud_inbox_blocked','UPDATE',true);
+          kind=CloudApplyKind.conflictBlocked;
+        }else if(captures.isNotEmpty&&!captures.any((r)=>r['operation_id']==h.operationId)){
+          // A different operation for a dirty target is durable conflict
+          // evidence. Preserve both ciphertext and every local revision.
+          if(captures.any((r)=>r['target_id']!=h.targetId))throw const CloudInboundRejected();
+          _unfreeze(db,'cloud_inbox_blocked','INSERT',true);
+          db.execute('INSERT INTO cloud_inbox_blocked VALUES(1,?,?,?,?,?)',
+            [row.sequence,row.head,h.operationId,operation.digest,wire]);
+          _refreeze(db,'cloud_inbox_blocked','INSERT',true);
+          injectFailure?.call('after_conflict_latch');
+          kind=CloudApplyKind.conflictBlocked;
+        }else if(captures.isNotEmpty){
           // Only a previously independently confirmed, byte-exact local
           // operation at the matching global feed sequence may be retired.
           // Competing changes stay pending for explicit conflict handling.
@@ -176,15 +216,6 @@ class CloudVaultInboundFixture implements CloudInboundStore {
           if(_checkpoint(db).last?.matches(row,operation)!=true)throw const CloudInboundRejected();
           injectFailure?.call('after_echo_before_commit');
           kind=CloudApplyKind.ownEcho;
-        }else if(blocked.isNotEmpty){
-          final previous=blocked.single;
-          if(previous['sequence']!=row.sequence||previous['operation_id']!=h.operationId||
-            previous['digest']!=operation.digest||previous['wire']!=wire||
-            row.head<(previous['head'] as int))throw const CloudInboundRejected();
-          _unfreeze(db,'cloud_inbox_blocked','UPDATE',true);
-          db.execute('UPDATE cloud_inbox_blocked SET head=? WHERE singleton=1',[row.head]);
-          _refreeze(db,'cloud_inbox_blocked','UPDATE',true);
-          kind=CloudApplyKind.conflictBlocked;
         }else{
           final before=MetadataFixtureStore._capture(db);
           await MetadataFixtureStore._validate(before);
