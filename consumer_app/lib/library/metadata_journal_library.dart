@@ -10,12 +10,14 @@ import 'metadata_page_reader.dart';
 import '../settings/deletion_confirmation.dart';
 
 import '../design/journal_cover.dart';
+import '../design/journal_editorial.dart';
+import '../design/journal_index.dart';
 
-Future<String?> chooseJournalCover(BuildContext context,String current)=>showDialog<String>(
+Future<String?> chooseJournalCover(BuildContext context,String current,{String name='Journal'})=>showDialog<String>(
   context:context,builder:(ctx)=>AlertDialog(title:const Text('Journal cover'),
     content:SingleChildScrollView(child:Wrap(spacing:16,runSpacing:16,children:[
       for(final cover in journalCoverColors.keys)
-        JournalCoverOption(cover:cover,selected:cover==current,onTap:()=>Navigator.pop(ctx,cover)),
+        JournalCoverOption(cover:cover,selected:cover==current,previewName:name,onTap:()=>Navigator.pop(ctx,cover)),
     ])),
     actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel'))]));
 
@@ -48,7 +50,7 @@ class _MetadataJournalLibraryState extends State<MetadataJournalLibrary>{
     if(!_enabled)return;
     final name=await askJournalName(context);
     if(name==null||!mounted)return;
-    final cover=await chooseJournalCover(context,'sage');
+    final cover=await chooseJournalCover(context,'sage',name:name);
     if(cover==null||!mounted)return;
     final id=MetadataEditorSession.newEntryId();
     await _run(()=>widget.worker.createJournal({'journalId':id,'name':name,'cover':cover}));
@@ -81,7 +83,7 @@ class _MetadataJournalLibraryState extends State<MetadataJournalLibrary>{
     if(op=='default'){await _default(m,j);return;}
     if(op=='cover'){
       final old=m.appearance(id)['cover'] as String;
-      final selected=await chooseJournalCover(context,old);
+      final selected=await chooseJournalCover(context,old,name:j['name'] as String);
       if(selected!=null&&selected!=old&&mounted)await _run(()=>widget.worker.updateCover(journalId:id,expectedCover:old,cover:selected));
       return;
     }
@@ -113,25 +115,36 @@ class _MetadataJournalLibraryState extends State<MetadataJournalLibrary>{
         isError:true,actionLabel:'Reload',onAction:_enabled?_reload:null));
       final m=s.data!,rows=m.shelf(trash:_trash);
       return JournalPage(child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-        Text('Your journals',style:Theme.of(context).textTheme.headlineLarge),
-        const SizedBox(height:8),const Text('A place for every part of your story.'),
+        const EditorialHeading(kicker:'THE COLLECTION',title:'Your journals',
+          description:'A place for every part of your story.'),
         const SizedBox(height:20),JournalAction(label:'Create a journal',onPressed:_enabled?_create:null),
+        const SizedBox(height:12),
         Wrap(spacing:8,children:[
           ChoiceChip(label:const Text('Library'),selected:!_trash,onSelected:_enabled?(_)=>setState(()=>_trash=false):null),
           ChoiceChip(label:const Text('Trash'),selected:_trash,onSelected:_enabled?(_)=>setState(()=>_trash=true):null),
         ]),
         if(_notice!=null)Text(_notice!,style:TextStyle(color:JournalPalette.of(context).error)),
         if(rows.isEmpty)JournalMessage(icon:Icons.menu_book_outlined,title:_trash?'Nothing in Trash':'No journals',description:'Your journals appear here.'),
+        if(rows.isNotEmpty)Padding(padding:const EdgeInsets.only(top:12),child:Text(
+          rows.length==1?'1 volume':rows.length.toString()+' volumes',
+          style:Theme.of(context).textTheme.labelMedium?.copyWith(color:JournalPalette.of(context).secondary))),
         for(final j in rows)Padding(padding:const EdgeInsets.only(top:12),child:JournalSurface(padding:const EdgeInsets.all(12),child:
           Row(children:[
-            JournalCoverTile(cover:m.appearance(j['id'] as String)['cover'] as String,name:j['name'] as String),
-            const SizedBox(width:12),Expanded(child:InkWell(onTap:_enabled&&!_trash?()=>_open(j):null,
-              child:Padding(padding:const EdgeInsets.symmetric(vertical:12),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-                Text(j['name'] as String,style:Theme.of(context).textTheme.titleLarge),
-                Text(m.pages(j['id'] as String,trash:false).length.toString()+' entries'),
-                if(j['archived']==true)const Text('Archived'),
-                if(m.profile['defaultJournalId']==j['id'])const Text('Default journal'),
-              ])))),
+            Expanded(child:InkWell(onTap:_enabled&&!_trash?()=>_open(j):null,
+              borderRadius:BorderRadius.circular(10),
+              child:Padding(padding:const EdgeInsets.symmetric(vertical:8),child:LayoutBuilder(builder:(context,bounds){
+                final details=Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+                  Text(j['name'] as String,style:Theme.of(context).textTheme.titleLarge?.copyWith(fontFamily:'serif')),
+                  const SizedBox(height:5),
+                  Text(m.pages(j['id'] as String,trash:false).length.toString()+' entries'),
+                  if(j['archived']==true)const Text('Archived'),
+                  if(m.profile['defaultJournalId']==j['id'])const Text('Default journal'),
+                ]);
+                final cover=JournalCoverTile(cover:m.appearance(j['id'] as String)['cover'] as String,name:j['name'] as String);
+                return bounds.maxWidth<200
+                  ? Column(crossAxisAlignment:CrossAxisAlignment.start,children:[cover,const SizedBox(height:10),details])
+                  : Row(children:[cover,const SizedBox(width:16),Expanded(child:details)]);
+              })))),
             PopupMenuButton<String>(enabled:_enabled,tooltip:'Journal options',onSelected:(op)=>_change(m,j,op),itemBuilder:(_)=>[
               if(_trash)...[const PopupMenuItem(value:'restore',child:Text('Restore journal')),
                 const PopupMenuItem(value:'purge',child:Text('Delete permanently'))]
@@ -222,8 +235,11 @@ class _MetadataJournalDetailState extends State<MetadataJournalDetail>{
     final rows=m.pages(widget.journalId,trash:_trash);
     return Scaffold(appBar:AppBar(title:Text(j['name'] as String)),body:JournalPage(child:Column(
       crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-        Row(children:[JournalCoverTile(cover:m.appearance(widget.journalId)['cover'] as String,name:j['name'] as String),
-          const SizedBox(width:16),Expanded(child:Text(j['name'] as String,style:Theme.of(context).textTheme.headlineLarge))]),
+        BoundPaper(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          JournalCoverTile(cover:m.appearance(widget.journalId)['cover'] as String,name:j['name'] as String),
+          const SizedBox(height:16),EditorialHeading(kicker:'YOUR VOLUME',title:j['name'] as String,
+            description:m.pages(widget.journalId,trash:false).length.toString()+' saved pages'),
+        ])),
         const SizedBox(height:20),
         if(writable&&!_trash)JournalAction(label:'Write an entry',onPressed:_enabled?()=>_write(j):null),
         Wrap(spacing:8,children:[
@@ -232,11 +248,10 @@ class _MetadataJournalDetailState extends State<MetadataJournalDetail>{
         ]),
         if(_notice!=null)Text(_notice!,style:TextStyle(color:JournalPalette.of(context).error)),
         if(rows.isEmpty)JournalMessage(icon:Icons.menu_book_outlined,title:_trash?'Nothing in Trash':'No pages yet',description:'Your saved pages appear here.'),
-        for(final e in rows)Padding(padding:const EdgeInsets.only(top:12),child:JournalSurface(child:ListTile(
-          contentPadding:EdgeInsets.zero,title:Text(MetadataLibraryModel.title(e)),
-          subtitle:Text(MaterialLocalizations.of(context).formatMediumDate(DateTime.fromMillisecondsSinceEpoch(e['createdAtMs'] as int))),
-          leading:m.annotation(e)?['favorite']==true?const Icon(Icons.star_outline):null,
-          onTap:_enabled&&!_trash&&j['deletedAtMs']==null?()=>_read(j,e):null,
+        for(final e in rows)Padding(padding:const EdgeInsets.only(top:8),child:JournalIndexRow(
+          title:MetadataLibraryModel.title(e),date:DateTime.fromMillisecondsSinceEpoch(e['createdAtMs'] as int),
+          favorite:m.annotation(e)?['favorite']==true,
+          onOpen:_enabled&&!_trash&&j['deletedAtMs']==null?()=>_read(j,e):null,
           trailing:(_trash||writable)?PopupMenuButton<String>(enabled:_enabled,tooltip:'Page options',
             onSelected:(op)=>_change(m,e,op),itemBuilder:(_)=>[
               if(_trash)...[const PopupMenuItem(value:'restore',child:Text('Restore page')),
@@ -247,7 +262,7 @@ class _MetadataJournalDetailState extends State<MetadataJournalDetail>{
                 const PopupMenuItem(value:'trash',child:Text('Move to Trash')),
               ],
             ]):null,
-        ))),
+        )),
       ])));
   });
 }

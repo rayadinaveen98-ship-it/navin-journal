@@ -4,6 +4,9 @@ import 'package:navin_journal_editor/metadata_storage_worker.dart';
 import '../design/journal_components.dart';
 import '../design/journal_navigation.dart';
 import '../design/journal_theme.dart';
+import '../design/journal_editorial.dart';
+import '../design/journal_index.dart';
+import '../design/folded_page.dart';
 import '../discovery/metadata_discovery_screen.dart';
 import '../library/metadata_journal_library.dart';
 import '../library/metadata_library_model.dart';
@@ -56,7 +59,11 @@ class _MetadataConsumerHomeState extends State<MetadataConsumerHome>{
   }
   @override Widget build(BuildContext context){
     final p=JournalPalette.of(context);
-    return Scaffold(appBar:AppBar(title:Text(_profile?'Your space':'Navin Journal'),actions:[
+    return Scaffold(appBar:AppBar(title:Row(children:[
+      if(!_profile)...[const FoldedPage(size:28,decorative:true),const SizedBox(width:10)],
+      Expanded(child:Text(_profile?'Your space':'Navin Journal',overflow:TextOverflow.ellipsis,
+        style:Theme.of(context).textTheme.titleLarge?.copyWith(fontFamily:'serif'))),
+    ]),actions:[
       if(widget.openPrivacy!=null)IconButton(tooltip:'Privacy and local data',icon:const Icon(Icons.shield_outlined),
         onPressed:_switching||widget.worker.busy?null:()=>widget.openPrivacy!(context)),
       if(_profile)IconButton(tooltip:'Back to journal',onPressed:_switching?null:()=>unawaited(_select(_destination)),icon:const Icon(Icons.close))
@@ -124,37 +131,29 @@ class _MetadataTodayScreenState extends State<MetadataTodayScreen>{
     if(s.hasError||!s.hasData)return JournalPage(child:JournalMessage(icon:Icons.error_outline,
       title:'Could not open Today',description:'Your saved journal has not been replaced.',isError:true,
       actionLabel:'Reload',onAction:_enabled?_reload:null));
-    final model=s.data!,now=DateTime.now(),p=JournalPalette.of(context),theme=Theme.of(context);
+    final model=s.data!,now=DateTime.now(),theme=Theme.of(context);
     final greeting=MetadataTodayModel.greeting(now);
     return JournalPage(child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-      Text(MaterialLocalizations.of(context).formatFullDate(now),style:theme.textTheme.labelLarge?.copyWith(color:p.secondary)),
-      const SizedBox(height:10),
-      Text(model.displayName.isEmpty?greeting:greeting+', '+model.displayName,style:theme.textTheme.headlineLarge),
-      const SizedBox(height:12),
-      Text('A little room for your thoughts.',style:JournalTheme.reading(context)),
+      EditorialHeading(kicker:MaterialLocalizations.of(context).formatFullDate(now),
+        title:model.displayName.isEmpty?greeting:greeting+', '+model.displayName,
+        description:'A little room for your thoughts.'),
       const SizedBox(height:24),
-      JournalSurface(child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-        Icon(Icons.edit_note_outlined,size:36,color:p.action),
-        const SizedBox(height:12),Text('Begin a page',style:theme.textTheme.headlineMedium),
-        const SizedBox(height:8),
-        Text(model.preferred==null?'Choose a journal for your next thought.':'Writing in '+(model.preferred!['name'] as String)),
-        const SizedBox(height:16),
-        JournalAction(label:'Write an entry',onPressed:_enabled?()=>_write(model):null),
-      ])),
-      const SizedBox(height:16),
-      Text(model.writtenOn(now).toString()+' pages written today',style:theme.textTheme.bodyMedium),
-      const SizedBox(height:24),Row(children:[
-        Expanded(child:Text('Recent entries',style:theme.textTheme.titleLarge)),
+      WritingDeskPage(journalName:model.preferred?['name'] as String?,
+        writtenToday:model.writtenOn(now),onWrite:_enabled?()=>_write(model):null),
+      const SizedBox(height:28),
+      Row(children:[
+        Expanded(child:Semantics(header:true,child:Text('Recent entries',style:theme.textTheme.titleLarge?.copyWith(fontFamily:'serif')))),
         TextButton(onPressed:_enabled?widget.onJournals:null,child:const Text('Journals')),
       ]),
+      const SizedBox(height:8),
       if(model.recent.isEmpty)const JournalMessage(icon:Icons.book_outlined,title:'A new page awaits',
         description:'Your saved entries will appear here.'),
-      for(final entry in model.recent)Padding(padding:const EdgeInsets.only(bottom:12),child:JournalSurface(
-        padding:const EdgeInsets.all(12),child:ListTile(contentPadding:EdgeInsets.zero,
-          title:Text(MetadataLibraryModel.title(entry),maxLines:2,overflow:TextOverflow.ellipsis),
-          subtitle:Text(model.library.journal(entry['journalId'] as String)['name'] as String),
-          leading:model.library.annotation(entry)?['favorite']==true?const Icon(Icons.star_outline):null,
-          trailing:const Icon(Icons.chevron_right),onTap:_enabled?()=>_read(model,entry):null))),
+      for(final entry in model.recent)Padding(padding:const EdgeInsets.only(bottom:8),child:JournalIndexRow(
+        title:MetadataLibraryModel.title(entry),
+        date:DateTime.fromMillisecondsSinceEpoch(entry['createdAtMs'] as int),
+        journalName:model.library.journal(entry['journalId'] as String)['name'] as String,
+        favorite:model.library.annotation(entry)?['favorite']==true,
+        onOpen:_enabled?()=>_read(model,entry):null)),
     ]));
   });
 }
