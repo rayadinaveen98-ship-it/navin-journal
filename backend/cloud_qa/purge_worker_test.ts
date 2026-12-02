@@ -3,14 +3,15 @@ function check(v:unknown){if(!v)throw Error("fixture assertion");}
 const r:Retirement={uid:"fixture",vault:"1".repeat(32),epoch:1,request:"2".repeat(32),intent:"account"};
 const path="v1/"+r.vault+"/1/"+"3".repeat(32)+"/part-000";
 Deno.test("drain, exact scoped removal, independent purge and identity order",async()=>{
-  let pending=1,paths=[path],purged=false,identity=true,removed=0;
+  let pending=1,paths=[path],purged=false,identity=true,removed=0,recorded=false;
   const receipt=()=>({status:purged?"purged":"fenced",request:r.request,vault:r.vault,retiredEpoch:1,fencedEpoch:2,intent:r.intent});
   const db:PurgePort={
     async drain(){return {status:pending?"blocked":"drained",pending,request:r.request,vault:r.vault,retiredEpoch:1};},
     async inventory(){return paths;},
     async remove(_r,p){check(p.length===1&&p[0]===path);removed++;paths=[];},
     async finishPurge(){purged=true;throw Error("lost ACK");},
-    async lookupPurge(){return receipt();}
+    async lookupPurge(){return receipt();},
+    async identityReceipt(_r,record){if(record){check(purged&&!identity);recorded=true;throw Error('lost ACK');}return {...receipt(),status:recorded?'identity-deleted':'purged'};}
   };
   const worker=new CloudPurgeWorker(db,{async exists(){return identity;},async revoke(){check(purged);},
     async delete(){identity=false;throw Error("lost ACK");}});

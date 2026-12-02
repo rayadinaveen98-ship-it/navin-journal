@@ -11,6 +11,7 @@ export interface PurgePort {
   remove(r:Retirement,paths:string[]):Promise<void>;
   finishPurge(r:Retirement):Promise<unknown>;
   lookupPurge(r:Retirement):Promise<unknown>;
+  identityReceipt(r:Retirement,record:boolean):Promise<unknown>;
 }
 export interface IdentityDeletionPort {
   // Firebase Admin only; getUser must classify ONLY auth/user-not-found
@@ -84,7 +85,12 @@ export class CloudPurgeWorker{
         await this.identity.revoke(r.uid);
         try{await this.identity.delete(r.uid);}catch{/* reconcile exact UID */}
       }
-      return await this.identity.exists(r.uid)?"uncertain":"deleted";
+      if(await this.identity.exists(r.uid))return "uncertain";
+      try{await this.db.identityReceipt(r,true);}catch{/* unknown durable acknowledgement */}
+      const v=record(await this.db.identityReceipt(r,false),["status","request","vault","retiredEpoch","fencedEpoch","intent"]);
+      check(v.status==="identity-deleted"&&v.request===r.request&&v.vault===r.vault&&
+        v.retiredEpoch===r.epoch&&v.fencedEpoch===r.epoch+1&&v.intent===r.intent);
+      return "deleted";
     }catch{return "uncertain";}
   }
 }

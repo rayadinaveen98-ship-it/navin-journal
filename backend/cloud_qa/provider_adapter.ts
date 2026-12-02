@@ -6,6 +6,7 @@ import {GatewayRejected,readBounded,reservedPath,MAX_PART,MAX_JSON,
   type parseOperation} from "./gateway_core.ts";
 import {type BackupBackend,type BackupDescriptor} from './backup_gateway.ts';
 import {type PurgePort,type Retirement,type IdentityDeletionPort,validatePurgePaths,validateRetirement} from "./purge_worker.ts";
+import {type RetirementBackend} from "./retirement_gateway.ts";
 type Operation=Awaited<ReturnType<typeof parseOperation>>;
 type AdminAuth={verifyIdToken(token:string,checkRevoked:boolean):Promise<unknown>};
 function check(v:unknown):asserts v{if(!v)throw new GatewayRejected();}
@@ -24,7 +25,7 @@ const bucket="nj-cloud-qa";
 const pathPattern=/^v1\/[a-f0-9]{32}\/[1-9][0-9]{0,9}\/[a-f0-9]{32}\/(?:manifest|part-00[0-9]|part-01[0-2])$/;
 const backupPath=/^backup\/v1\/[a-f0-9]{32}\/[1-9][0-9]{0,9}\/[a-f0-9]{32}\/part-0(?:0[0-9]|1[0-9]|2[0-5])$/;
 type RequestFn=(input:string,init:RequestInit)=>Promise<Response>;
-export class SupabaseGatewayBackend implements GatewayBackend,BackupBackend,PurgePort{
+export class SupabaseGatewayBackend implements GatewayBackend,BackupBackend,PurgePort,RetirementBackend{
   private readonly origin:string;
   constructor(projectRef:string,private readonly serviceRoleJwt:string,private readonly request:RequestFn=fetch){
     // Legacy service_role JWT supported for isolated QA; new secret-key
@@ -119,6 +120,10 @@ export class SupabaseGatewayBackend implements GatewayBackend,BackupBackend,Purg
   async backupHistory(uid:string,s:Scope){return this.rpc("nj_backup_history",this.scope(uid,s));}
 
   private purgeArgs(r:Retirement){validateRetirement(r);return {p_uid:r.uid,p_vault:r.vault,p_request:r.request};}
+  private retirementArgs(r:Retirement){return {...this.purgeArgs(r),p_epoch:r.epoch,p_intent:r.intent};}
+  async retirementBegin(r:Retirement){return this.rpc("nj_retire_vault_begin",this.retirementArgs(r));}
+  async retirementLookup(r:Retirement){return this.rpc("nj_retire_vault_lookup",this.retirementArgs(r));}
+  async identityReceipt(r:Retirement,record:boolean){return this.rpc("nj_identity_deletion_receipt",{...this.purgeArgs(r),p_record:record});}
   async drain(r:Retirement){return this.rpc("nj_retire_drain_status",this.purgeArgs(r));}
   async inventory(r:Retirement){return this.rpc("nj_purge_inventory",this.purgeArgs(r));}
   async remove(r:Retirement,paths:string[]){
