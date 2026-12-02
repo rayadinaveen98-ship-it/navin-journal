@@ -12,11 +12,11 @@ import 'local_preferences.dart';
 /// displayed when the host provides a real V4 consumer service. Never route
 /// a metadata vault through the older schema-2 backup screen.
 class MetadataProfileScreen extends StatefulWidget{
-  const MetadataProfileScreen({super.key,required this.worker,required this.preferences,this.openBackup,this.embedded=false});
+  const MetadataProfileScreen({super.key,required this.worker,required this.preferences,this.openBackup,this.openAccount,this.embedded=false});
   final MetadataStorageWorker worker;
   final bool embedded;
   final PreferencesController preferences;
-  final Future<void> Function(BuildContext)? openBackup;
+  final Future<void> Function(BuildContext)? openBackup,openAccount;
   @override State<MetadataProfileScreen> createState()=>_MetadataProfileScreenState();
 }
 class _MetadataProfileScreenState extends State<MetadataProfileScreen>{
@@ -93,7 +93,7 @@ class _MetadataProfileScreenState extends State<MetadataProfileScreen>{
             const Spacer(),IconButton(tooltip:'Edit display name',onPressed:_enabled?()=>_editName(m):null,icon:const Icon(Icons.edit_outlined)),
           ]),
           const SizedBox(height:16),EditorialHeading(kicker:'THE AUTHOR',title:m.displayTitle,
-            description:'Local profile · No account required'),
+            description:'Your local author profile'),
         ])),
         if(_notice!=null)Padding(padding:const EdgeInsets.only(top:16),child:Text(_notice!,style:TextStyle(color:p.error))),
         if(_busy)const LinearProgressIndicator(),
@@ -116,6 +116,8 @@ class _MetadataProfileScreenState extends State<MetadataProfileScreen>{
           title:const Text('Default journal'),subtitle:Text(m.defaultName??'Choose a journal each time'),
           trailing:const Icon(Icons.chevron_right),onTap:_enabled?()=>_chooseDefault(m):null),
         const SizedBox(height:16),
+        if(widget.openAccount!=null)JournalAction(label:'Google account',secondary:true,
+          onPressed:_enabled&&!widget.worker.busy?()=>widget.openAccount!(context):null),
         JournalAction(label:'Settings',secondary:true,onPressed:_enabled?_settings:null),
       ]));
     }));

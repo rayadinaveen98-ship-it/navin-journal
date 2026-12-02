@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:typed_data';
+import 'package:navin_journal_consumer/account/google_account_controller.dart';
 import 'package:navin_journal_core/native_restore_publisher.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:navin_journal_consumer/data/metadata_consumer_vault.dart';
@@ -22,6 +23,14 @@ class _FixtureProtector implements DeviceKeyProtector {
   }
   @override Future<void> retire(String alias) async{aliases.remove(alias);}
 }
+class _AccountPort implements GoogleAccountPort{
+  _AccountPort(this.current);
+  GoogleAccount? current;
+  @override Future<bool> available()async=>true;
+  @override Future<GoogleAccount?> confirm()async=>current;
+  @override Future<GoogleAccount?> signIn()async=>current;
+  @override Future<bool> signOut()async{current=null;return true;}
+}
 void main(){
   late Directory root;
   late _FixtureProtector protector;
@@ -41,6 +50,27 @@ void main(){
     expect(state['profile']['displayName'],'Sample');
     expect(state['journalPresentation'][0]['cover'],'clay');
     expect(state['profile']['defaultJournalId'],state['journals'][0]['id']);
+  });
+  test('explicit binding survives reopen and signout without modifying journal',()async{
+    await vault!.createFirstJournal(request);
+    const account=GoogleAccount(project:'fixture-project',uid:'fictional-a',subject:'subject-a',
+      email:'fictional@example.test',name:'Sample',created:false);
+    const other=GoogleAccount(project:'fixture-project',uid:'fictional-b',subject:'subject-b',
+      email:'other@example.test',name:'Other',created:false);
+    final port=_AccountPort(account);
+    final before=await vault!.worker.catalog();
+    expect(await vault!.readAccountBinding(),isNull);
+    await vault!.linkConfirmedAccount(account,port);
+    await port.signOut();
+    expect((await vault!.readAccountBinding())!.matches(account.binding),isTrue);
+    await vault!.close();vault=make();
+    expect(await vault!.inspect(),VaultPresence.ready);
+    expect((await vault!.readAccountBinding())!.matches(account.binding),isTrue);
+    port.current=other;
+    await expectLater(vault!.linkConfirmedAccount(other,port),throwsStateError);
+    await expectLater(vault!.linkConfirmedAccount(account,port),throwsStateError);
+    expect(await vault!.worker.catalog(),before);
+    expect(protector.aliases,hasLength(1));
   });
   test('existing old vault is not overwritten or treated as absent',() async{
     final old=Directory(root.path+'/consumer-vault-v1')..createSync();

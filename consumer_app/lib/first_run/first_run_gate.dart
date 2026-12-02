@@ -10,11 +10,11 @@ import 'setup_screen.dart';
 /// Never mount this with an in-memory adapter in a consumer build.
 class FirstRunGate extends StatefulWidget {
   const FirstRunGate({super.key, required this.controller, required this.home,
-    this.locked, this.recovery, this.onRestore, this.restorePage, this.onSignUp, this.onSignIn, this.allowPersonalization = true, this.allowAppearance = true, this.animateWelcomeMark = true});
+    this.locked, this.recovery, this.onRestore, this.restorePage, this.accountPage, this.onSignUp, this.onSignIn, this.allowPersonalization = true, this.allowAppearance = true, this.animateWelcomeMark = true});
   final FirstRunController controller;
   final bool allowPersonalization, allowAppearance, animateWelcomeMark;
   final WidgetBuilder home;
-  final WidgetBuilder? locked, recovery, restorePage;
+  final WidgetBuilder? locked, recovery, restorePage, accountPage;
   final VoidCallback? onRestore, onSignUp, onSignIn;
   @override
   State<FirstRunGate> createState() => _FirstRunGateState();
@@ -52,8 +52,13 @@ class _FirstRunGateState extends State<FirstRunGate> {
             onRestore: widget.restorePage == null ? widget.onRestore : () async {
               await Navigator.of(context).push<bool>(MaterialPageRoute(builder: widget.restorePage!));
               if (mounted) unawaited(c.inspect());
-            }, onSignUp: widget.onSignUp,
-            onSignIn: widget.onSignIn, animateMark: animate);
+            }, onSignUp: widget.accountPage==null?widget.onSignUp:()async{
+              final proceed=await Navigator.of(context).push<bool>(MaterialPageRoute(builder:widget.accountPage!));
+              if(mounted&&proceed==true&&c.stage==FirstRunStage.welcome)c.startTour();
+            }, onSignIn: widget.accountPage==null?widget.onSignIn:()async{
+              final proceed=await Navigator.of(context).push<bool>(MaterialPageRoute(builder:widget.accountPage!));
+              if(mounted&&proceed==true&&c.stage==FirstRunStage.welcome)c.startTour();
+            }, animateMark: animate);
         case FirstRunStage.tour:
           return PopScope(canPop: false, onPopInvokedWithResult: (didPop, _) {
             if (!didPop) c.backToWelcome();

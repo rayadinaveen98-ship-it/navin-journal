@@ -21,11 +21,11 @@ import 'metadata_today_model.dart';
 /// Navigation is held during an active worker call; retry after it settles.
 class MetadataConsumerHome extends StatefulWidget {
   const MetadataConsumerHome({super.key,required this.worker,required this.preferences,
-    this.openBackup,this.openPrivacy});
+    this.openBackup,this.openPrivacy,this.openAccount});
   final MetadataStorageWorker worker;
   final PreferencesController preferences;
   final Future<void> Function(BuildContext)? openBackup;
-  final Future<void> Function(BuildContext)? openPrivacy;
+  final Future<void> Function(BuildContext)? openPrivacy,openAccount;
   @override State<MetadataConsumerHome> createState()=>_MetadataConsumerHomeState();
 }
 class _MetadataConsumerHomeState extends State<MetadataConsumerHome>{
@@ -48,7 +48,7 @@ class _MetadataConsumerHomeState extends State<MetadataConsumerHome>{
   Widget _body(){
     if(_switching)return const Center(child:CircularProgressIndicator());
     if(_profile)return MetadataProfileScreen(worker:widget.worker,preferences:widget.preferences,
-      embedded:true,openBackup:widget.openBackup);
+      embedded:true,openBackup:widget.openBackup,openAccount:widget.openAccount);
     return switch(_destination){
       JournalDestination.today=>MetadataTodayScreen(worker:widget.worker,
         onJournals:()=>unawaited(_select(JournalDestination.journals))),

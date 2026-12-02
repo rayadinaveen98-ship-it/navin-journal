@@ -14,6 +14,8 @@ import '../recovery/fresh_restore_screen.dart';
 import '../recovery/metadata_backup_service.dart';
 import '../recovery/archive_spool_fixture.dart';
 import 'metadata_consumer_home.dart';
+import '../account/google_account_screen.dart';
+import '../account/google_account_controller.dart';
 
 /// Explicit QA-only app host. Never selected in a release build or switched
 /// at runtime. The normal main.dart path remains schema 2 without the define.
@@ -27,6 +29,12 @@ class _MetadataConsumerAppState extends State<MetadataConsumerApp>{
   final _preferences=PreferencesController(AndroidPreferencesPort());
   final _privacy=StartupPrivacy(AndroidPrivacyPort());
   bool _transition=false,_privacyDialogOpen=false;
+  static const _authQa=bool.fromEnvironment('NAVIN_AUTH_QA');
+  Future<void> _openAccount(BuildContext context)async{
+    if(_transition||_vault.worker.busy||_vault.worker.requiresReopen)return;
+    await Navigator.push(context,MaterialPageRoute(builder:(_)=>GoogleAccountScreen(
+      port:AndroidGoogleAccountPort(),readBinding:_vault.readAccountBinding,link:_vault.linkConfirmedAccount)));
+  }
   final _messenger=GlobalKey<ScaffoldMessengerState>();
   void _report(String text){
     WidgetsBinding.instance.addPostFrameCallback((_){
@@ -104,10 +112,11 @@ class _MetadataConsumerAppState extends State<MetadataConsumerApp>{
         destination:(_)=>_transition?const Scaffold(body:Center(child:CircularProgressIndicator())):
         !_privacy.allowed?MetadataLockedScreen(privacy:_privacy):
         FirstRunGate(controller:_controller,allowPersonalization:true,allowAppearance:false,animateWelcomeMark:false,
+        accountPage:_authQa?(_)=>GoogleAccountScreen(port:AndroidGoogleAccountPort()):null,
         restorePage:(_)=>FreshRestoreScreen(restore:_vault.restoreFresh,documents:AndroidBackupDocuments(),
           spool:_vault.mediaQa?ArchiveSpoolFixture(privateRoot:AndroidBackupDocuments().privateRoot):null,
           restoreSpool:_vault.mediaQa?_vault.restoreMediaSpool:null),
-        home:(context)=>MetadataConsumerHome(worker:_vault.worker,preferences:_preferences,openPrivacy:_openPrivacy,
+        home:(context)=>MetadataConsumerHome(worker:_vault.worker,preferences:_preferences,openPrivacy:_openPrivacy,openAccount:_authQa?_openAccount:null,
           openBackup:(ctx) async {await Navigator.push(ctx,MaterialPageRoute(builder:(_)=>BackupScreen(
             service:_vault.worker.mediaFixture?MediaQaBackupService(_vault.worker,
               ArchiveSpoolFixture(privateRoot:AndroidBackupDocuments().privateRoot),AndroidBackupDocuments()):

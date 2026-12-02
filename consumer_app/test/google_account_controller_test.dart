@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:navin_journal_consumer/account/google_account_controller.dart';
-const identity=GoogleAccount(uid:'fixture',subject:'google-fixture',email:'fictional@example.test',name:'Writer',created:true);
+const identity=GoogleAccount(project:'fixture-project',uid:'fixture',subject:'google-fixture',email:'fictional@example.test',name:'Writer',created:true);
 class FakePort implements GoogleAccountPort{
   bool configured=true,fail=false;
   GoogleAccount? current;

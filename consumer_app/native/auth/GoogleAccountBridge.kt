@@ -67,7 +67,7 @@ class GoogleAccountBridge(private val activity: Activity, messenger: BinaryMesse
                 current.isAnonymous || !current.isEmailVerified) {
                 finish(reply, error = "UNVERIFIED"); return@addOnCompleteListener
             }
-            finish(reply, mapOf("uid" to uid, "subject" to google.uid,
+            finish(reply, mapOf("project" to configured("nj_firebase_project"), "uid" to uid, "subject" to google.uid,
                 "email" to (current.email ?: ""), "name" to (current.displayName ?: ""),
                 "created" to created))
         }

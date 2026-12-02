@@ -2,11 +2,13 @@
 library;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:navin_journal_core/account_binding_store.dart';
 
 class GoogleAccount {
-  const GoogleAccount({required this.uid,required this.subject,required this.email,
+  const GoogleAccount({required this.project,required this.uid,required this.subject,required this.email,
     required this.name,required this.created});
-  final String uid,subject,email,name;
+  final String project,uid,subject,email,name;
+  VaultAccountBinding get binding=>VaultAccountBinding(project:project,uid:uid,subject:subject);
   final bool created;
   factory GoogleAccount.parse(Map<dynamic,dynamic> row){
     String field(String key,int max,{bool empty=false}){
@@ -15,8 +17,8 @@ class GoogleAccount {
         value.runes.any((r)=>r<32||r==127))throw StateError('Invalid identity');
       return value;
     }
-    if(row.length!=5||row['created'] is! bool)throw StateError('Invalid identity');
-    return GoogleAccount(uid:field('uid',128),subject:field('subject',255),
+    if(row.length!=6||row['created'] is! bool)throw StateError('Invalid identity');
+    return GoogleAccount(project:field('project',30),uid:field('uid',128),subject:field('subject',255),
       email:field('email',320,empty:true),name:field('name',256,empty:true),
       created:row['created'] as bool);
   }

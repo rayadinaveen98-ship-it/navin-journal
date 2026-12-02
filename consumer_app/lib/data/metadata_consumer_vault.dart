@@ -1,5 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
+import 'package:navin_journal_core/account_binding_store.dart';
+import '../account/google_account_controller.dart';
 import 'package:navin_journal_core/native_restore_publisher.dart';
 import 'package:navin_journal_editor/metadata_recovery_worker.dart';
 import 'package:navin_journal_editor/media_recovery_fixture_worker.dart';
@@ -114,7 +116,7 @@ class MetadataConsumerVault implements FirstRunPort {
         await _type(_db(dir))!=FileSystemEntityType.file||
         await _type(dir.path+'/envelope.json')!=FileSystemEntityType.file||
         await _type(dir.path+'/media')!=FileSystemEntityType.directory)return false;
-      const files={'ready-v4','journal.sqlite3','journal.sqlite3-wal','journal.sqlite3-shm','envelope.json'};
+      const files={AccountBindingStore.filename,AccountBindingStore.stageName,'ready-v4','journal.sqlite3','journal.sqlite3-wal','journal.sqlite3-shm','envelope.json'};
       await for(final child in dir.list(followLinks:false)){
         final name=child.path.split(Platform.pathSeparator).last;
         if(name=='media'){if(await _type(child.path)!=FileSystemEntityType.directory)return false;}
@@ -130,7 +132,7 @@ class MetadataConsumerVault implements FirstRunPort {
     if(await _type(dir.path+'/vault')==FileSystemEntityType.directory){
       if(!await NativeRestorePublisher.isFictionalActivationReady(dir)||
          await _type(dir.path+'/envelope.json')!=FileSystemEntityType.file)return false;
-      const top={'vault','envelope.json',NativeRestorePublisher.fictionalActivationMarker};
+      const top={AccountBindingStore.filename,AccountBindingStore.stageName,'vault','envelope.json',NativeRestorePublisher.fictionalActivationMarker};
       await for(final child in dir.list(followLinks:false)){
         final name=child.path.split(Platform.pathSeparator).last;
         if(!top.contains(name)||await _type(child.path)!=(name=='vault'?FileSystemEntityType.directory:FileSystemEntityType.file))return false;
@@ -147,7 +149,7 @@ class MetadataConsumerVault implements FirstRunPort {
        await marker.length()!=1||await marker.readAsString()!='3'||
        await _type(_db(dir))!=FileSystemEntityType.file||
        await _type(dir.path+'/envelope.json')!=FileSystemEntityType.file)return false;
-    const allowed={'ready-v3','journal.sqlite3','journal.sqlite3-wal','journal.sqlite3-shm','envelope.json'};
+    const allowed={AccountBindingStore.filename,AccountBindingStore.stageName,'ready-v3','journal.sqlite3','journal.sqlite3-wal','journal.sqlite3-shm','envelope.json'};
     await for(final child in dir.list(followLinks:false)){
       if(!allowed.contains(child.path.split(Platform.pathSeparator).last)||
          await _type(child.path)!=FileSystemEntityType.file)return false;
@@ -410,6 +412,31 @@ class MetadataConsumerVault implements FirstRunPort {
     // Successful activation is independent of disposable ciphertext cleanup.
     try{await imported.file.delete();}catch(_){}
   }
+
+  /// Device-local binding is deliberately outside portable backups. Only
+  /// an already open, idle, verified journal may be linked.
+  Future<T> _accountOperation<T>(Future<T> Function(AccountBindingStore,Uint8List) action)=>
+    _exclusive((root)async{
+      final current=_worker,dir=_active(root);
+      if(current==null||current.busy||current.requiresReopen||
+        !await _validLayout(dir)||await _mediaRecoveryPending(root)||
+        !await _absent(_eraseMarker(root).path))throw StateError('Journal unavailable');
+      final envelope=await _keys(dir).readEnvelope();
+      final restored=await _type(dir.path+'/vault')==FileSystemEntityType.directory;
+      final raw=await _keys(dir).unlock(databasePath:_db(dir,restored:restored));
+      try{return await action(AccountBindingStore(dir,envelope.vaultId),raw);}
+      finally{raw.fillRange(0,raw.length,0);}
+    });
+  Future<VaultAccountBinding?> readAccountBinding()=>_accountOperation((store,key)=>store.read(key));
+  Future<void> linkConfirmedAccount(GoogleAccount expected,GoogleAccountPort port)=>
+    _accountOperation((store,key)async{
+      // Reconfirm provider session after explicit user consent.
+      final confirmed=await port.confirm();
+      if(confirmed==null||!confirmed.binding.matches(expected.binding)){
+        throw StateError('Account identity changed');
+      }
+      await store.bind(key,confirmed.binding);
+    });
 
   /// Called only from root navigation, with no editor or modal operation.
   Future<void> suspend()=>_exclusive((root) async{
