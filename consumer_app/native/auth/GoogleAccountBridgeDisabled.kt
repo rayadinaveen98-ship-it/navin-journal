@@ -11,5 +11,6 @@ class GoogleAccountBridge(activity: Activity, messenger: BinaryMessenger, availa
             else reply.error("NOT_CONFIGURED", "Google sign-in is not configured", null)
         }
     }
+    fun revokeCloudQa() { /* default build has no cloud transport */ }
     fun close() { channel.setMethodCallHandler(null) }
 }

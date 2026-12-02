@@ -66,6 +66,7 @@ class MainActivity : FlutterActivity() {
     private var eraseDeadline = 0L
     private fun privacyPrefs() = getSharedPreferences("journal_privacy_v1", MODE_PRIVATE)
     private fun beginCredential(action: String, reply: MethodChannel.Result) {
+        accountBridge?.revokeCloudQa()
         if (pendingPrivacy != null || pendingDocument != null || streamActive() || rangePreview != null) {
             reply.error("BUSY", "Another operation is active", null); return
         }
@@ -130,6 +131,7 @@ class MainActivity : FlutterActivity() {
     private fun streamActive() = streamToken != null || streamOpening || streamReading
 
     private fun startDocument(call: MethodCall, result: MethodChannel.Result) {
+        accountBridge?.revokeCloudQa()
         if (pendingDocument != null || pendingPrivacy != null || streamActive() || rangePreview != null) {
             result.error("BUSY", "Another document operation is active", null)
             return
@@ -168,6 +170,7 @@ class MainActivity : FlutterActivity() {
         return file
     }
     private fun startArchiveFixture(call: MethodCall, result: MethodChannel.Result) {
+        accountBridge?.revokeCloudQa()
         if (pendingDocument != null || pendingPrivacy != null || streamActive() || rangePreview != null) {
             result.error("BUSY", "Another document operation is active", null); return
         }
@@ -784,7 +787,13 @@ class MainActivity : FlutterActivity() {
         }) reply.error("SEEK_INVALID", "Audio seek unavailable", null)
     }
 
+    override fun onPause() {
+        accountBridge?.revokeCloudQa()
+        super.onPause()
+    }
+
     override fun onStop() {
+        accountBridge?.revokeCloudQa()
         rangePreview?.let { finishRangePreview(it, "background", true) }
         if (streamActive()) invalidateMediaStream()
         stopAudio()
@@ -849,6 +858,7 @@ class MainActivity : FlutterActivity() {
                 "unlock", "enable", "disable", "erase" -> beginCredential(call.method, result)
                 "cancelErase" -> { eraseAuthorized = false; eraseDeadline = 0L; result.success(null) }
                 "retireVaultKeys" -> {
+                    accountBridge?.revokeCloudQa()
                     if (!eraseAuthorized || SystemClock.elapsedRealtime() > eraseDeadline) {
                         eraseAuthorized = false; eraseDeadline = 0L
                         result.error("AUTH_REQUIRED", "Deletion requires confirmation", null)

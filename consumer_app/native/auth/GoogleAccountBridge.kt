@@ -140,10 +140,12 @@ class GoogleAccountBridge(private val activity: Activity, messenger: BinaryMesse
     internal fun attachCloudQa(messenger: BinaryMessenger, origin: String,
         lease: CloudNativeLease, gate: () -> Boolean): CloudHttpsBridge {
         require(!closed && pending == null && available() && cloudBridge == null)
-        require(lease.project == configured("nj_firebase_project"))
+        require(lease.project == configured("nj_firebase_project") && gate())
         return CloudHttpsBridge(activity, messenger, firebase(), origin, lease, gate)
             .also { cloudBridge = it }
     }
+    // Called on privacy, document, recovery and activity transitions.
+    fun revokeCloudQa() = detachCloudQa()
     internal fun detachCloudQa() {
         cloudBridge?.close(); cloudBridge = null
     }

@@ -14,12 +14,13 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.HttpsURLConnection
+import org.json.JSONObject
 
 /** Created exclusively by trusted native host after durable binding, consent
  * and unlock validation. Not a token and not accepted from Dart. */
 internal data class CloudNativeLease(
     val id: String, val project: String, val uid: String, val subject: String,
-    val expiresElapsedMs: Long
+    val vaultId: String, val epoch: Int, val expiresElapsedMs: Long
 )
 
 /** Fixture-only bridge. No registration in MainActivity yet.
@@ -40,6 +41,7 @@ internal class CloudHttpsBridge(
     private val closed = AtomicBoolean(false)
     private val busy = AtomicBoolean(false)
     private val active = AtomicReference<HttpsURLConnection?>(null)
+    private val accountListener = FirebaseAuth.AuthStateListener { if (!current()) close() }
     private val routes = setOf("/v1/commit", "/v1/lookup", "/v1/feed")
     private val maxJson = 400 * 1024
     private val timeoutMs = 30000L
@@ -51,10 +53,13 @@ internal class CloudHttpsBridge(
             endpoint.rawPath.isNullOrEmpty())
         require(Regex("[a-f0-9]{32}").matches(lease.id) &&
             lease.uid.isNotBlank() && lease.subject.isNotBlank() &&
+            Regex("[a-f0-9]{32}").matches(lease.vaultId) && lease.epoch > 0 &&
             lease.project == auth.app.options.projectId &&
-            lease.expiresElapsedMs > SystemClock.elapsedRealtime())
+            lease.expiresElapsedMs > SystemClock.elapsedRealtime() &&
+            lease.expiresElapsedMs - SystemClock.elapsedRealtime() <= 120000L)
+        auth.addAuthStateListener(accountListener)
         channel.setMethodCallHandler { call, reply ->
-            val id = call.argument<String>("leaseId")
+            val id = try { call.argument<String>("leaseId") } catch (_: Exception) { null }
             if (call.method == "isCurrent") {
                 reply.success(id == lease.id && current()); return@setMethodCallHandler
             }
@@ -66,6 +71,7 @@ internal class CloudHttpsBridge(
                 require(id == lease.id && current() && path in routes &&
                     body.size in 1..maxJson && limit in 1..maxJson &&
                     (path == "/v1/feed" || limit <= 4096))
+                require(requestScope(path, body))
                 require(busy.compareAndSet(false, true))
                 val owned = body.copyOf()
                 try {
@@ -76,6 +82,18 @@ internal class CloudHttpsBridge(
             } catch (_: Exception) { reject(reply) }
         }
     }
+
+    // Native scope fence in addition to server enrollment authorization.
+    // Only inspect routing fields; never decode encrypted journal content.
+    private fun requestScope(path: String, body: ByteArray): Boolean = try {
+        val input = JSONObject(body.toString(Charsets.UTF_8))
+        val header = if (path == "/v1/feed") input else input.getJSONObject("header")
+        val epoch = header.get("epoch")
+        header.get("vault") == lease.vaultId &&
+            epoch is Number && epoch.toDouble() == lease.epoch.toDouble() &&
+            (path == "/v1/feed" || (header.get("format") == "NJR-CLOUD-OP-1" &&
+                header.getJSONArray("objects").length() == 0))
+    } catch (_: Exception) { false }
 
     private fun current(): Boolean = try {
         val user = auth.currentUser
@@ -175,6 +193,7 @@ internal class CloudHttpsBridge(
 
     fun close() {
         if (!closed.compareAndSet(false, true)) return
+        auth.removeAuthStateListener(accountListener)
         channel.setMethodCallHandler(null)
         active.getAndSet(null)?.disconnect()
         executor.shutdownNow(); timer.shutdownNow()
