@@ -13,6 +13,8 @@ import android.graphics.Bitmap
 import android.os.HandlerThread
 import java.io.InputStream
 import java.io.IOException
+import java.io.File
+import java.io.FileOutputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -43,6 +45,12 @@ class MainActivity : FlutterActivity() {
     private var storageChannel: MethodChannel? = null
     private var preferencesChannel: MethodChannel? = null
     private var backupChannel: MethodChannel? = null
+    private var archiveFixtureChannel: MethodChannel? = null
+    private val archiveFixtureRead = 8308
+    private val archiveFixtureWrite = 8309
+    private val maxArchiveFixture = 2L * 1024 * 1024 * 1024 + 32L * 1024 * 1024
+    private data class ArchiveTransfer(val file: File, val length: Long?, val digest: String?)
+    private var archiveTransfer: ArchiveTransfer? = null
     private var mediaChannel: MethodChannel? = null
     private var rangePreviewChannel: MethodChannel? = null
     private var rangePreview: RangePreviewSession? = null
@@ -149,6 +157,127 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    // Fixture-only encrypted spool transport. No arbitrary paths, no
+    // persistent URI permission, no original journal or plaintext access.
+    private fun archiveSpool(token: String): File {
+        require(Regex("[a-f0-9]{32}").matches(token))
+        val root = noBackupFilesDir.canonicalFile
+        val file = File(root, "nj-v5-$token.njr")
+        require(file.canonicalFile == file.absoluteFile)
+        return file
+    }
+    private fun startArchiveFixture(call: MethodCall, result: MethodChannel.Result) {
+        if (pendingDocument != null || pendingPrivacy != null || streamActive() || rangePreview != null) {
+            result.error("BUSY", "Another document operation is active", null); return
+        }
+        val writing = call.method == "export"
+        try {
+            val token = call.argument<String>("token") ?: throw IllegalArgumentException()
+            val file = archiveSpool(token)
+            val length = call.argument<Number>("length")?.toLong()
+            val digest = call.argument<String>("sha256")
+            if (writing) {
+                require(file.isFile && length != null && length in 1L..maxArchiveFixture &&
+                    file.length() == length && digest != null && Regex("[a-f0-9]{64}").matches(digest))
+            } else require(!file.exists())
+            archiveTransfer = ArchiveTransfer(file, length, digest)
+            pendingDocument = result
+            pendingCode = if (writing) archiveFixtureWrite else archiveFixtureRead
+            val intent = Intent(if (writing) Intent.ACTION_CREATE_DOCUMENT else Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType(if (writing) "application/octet-stream" else "*/*")
+            if (writing) intent.putExtra(Intent.EXTRA_TITLE, "Navin-Journal.njr")
+            startActivityForResult(intent, pendingCode)
+        } catch (_: Exception) {
+            archiveTransfer = null; pendingDocument = null; pendingCode = 0
+            result.error("ARCHIVE_UNAVAILABLE", "Archive document unavailable", null)
+        }
+    }
+    private fun digestHex(bytes: ByteArray): String =
+        bytes.joinToString("") { "%02x".format(it.toInt() and 255) }
+    private fun boundedArchiveCopy(input: InputStream, output: java.io.OutputStream?,
+        limit: Long): Pair<Long, String> {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(256 * 1024)
+        var count = 0L
+        try {
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                if (n == 0 || count + n > limit || Thread.currentThread().isInterrupted)
+                    throw IOException("Archive transfer incomplete")
+                count += n
+                digest.update(buffer, 0, n)
+                output?.write(buffer, 0, n)
+            }
+            require(count > 0)
+            return Pair(count, digestHex(digest.digest()))
+        } finally { buffer.fill(0) }
+    }
+    private fun transferArchiveFixture(uri: Uri, transfer: ArchiveTransfer,
+        writing: Boolean, reply: MethodChannel.Result) {
+        try {
+            executor.execute {
+                try {
+                    val file = transfer.file
+                    require(file.canonicalFile == file.absoluteFile)
+                    val receipt: Pair<Long, String>
+                    if (writing) {
+                        val expected = Pair(transfer.length!!, transfer.digest!!)
+                        require(file.isFile && file.length() == expected.first)
+                        // Verify source before touching provider destination.
+                        require(file.inputStream().use {
+                            boundedArchiveCopy(it, null, expected.first)
+                        } == expected)
+                        val copied = contentResolver.openOutputStream(uri, "wt")?.use { output ->
+                            file.inputStream().use { boundedArchiveCopy(it, output, expected.first) }
+                                .also { output.flush() }
+                        } ?: throw IOException("Document unavailable")
+                        require(copied == expected)
+                        receipt = contentResolver.openInputStream(uri)?.use {
+                            boundedArchiveCopy(it, null, expected.first)
+                        } ?: throw IOException("Readback unavailable")
+                        require(receipt == expected)
+                    } else {
+                        require(file.createNewFile())
+                        // Unknown provider lengths accepted only with a hard
+                        // streaming cap. Partial encrypted spool is NOT ready.
+                        receipt = FileOutputStream(file).use { output ->
+                            val copied = contentResolver.openInputStream(uri)?.use {
+                                boundedArchiveCopy(it, output, maxArchiveFixture)
+                            } ?: throw IOException("Document unavailable")
+                            output.flush(); output.fd.sync()
+                            copied
+                        }
+                        require(file.length() == receipt.first)
+                        require(file.inputStream().use {
+                            boundedArchiveCopy(it, null, receipt.first)
+                        } == receipt)
+                    }
+                    handler.post {
+                        if (pendingDocument === reply) {
+                            pendingDocument = null; pendingCode = 0; archiveTransfer = null
+                            reply.success(mapOf("length" to receipt.first, "sha256" to receipt.second))
+                        }
+                    }
+                } catch (_: Exception) {
+                    // Do not claim external destination removed; provider
+                    // may retain partial bytes. Keep private encrypted spool
+                    // for explicit reconciliation, not automatic adoption.
+                    handler.post {
+                        if (pendingDocument === reply) {
+                            pendingDocument = null; pendingCode = 0; archiveTransfer = null
+                            reply.error("ARCHIVE_UNVERIFIED", "Archive transfer not confirmed", null)
+                        }
+                    }
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            pendingDocument = null; pendingCode = 0; archiveTransfer = null
+            reply.error("ARCHIVE_UNAVAILABLE", "Archive transfer unavailable", null)
+        }
+    }
+
     private fun readDocument(uri: Uri, limit: Int = maxArchive): ByteArray {
         val out = ByteArrayOutputStream()
         contentResolver.openInputStream(uri)?.use { input ->
@@ -204,7 +333,16 @@ class MainActivity : FlutterActivity() {
             pendingDocument = null
             pendingCode = 0
             payload?.fill(0)
+            archiveTransfer = null
             reply.success(if (writing) false else null)
+            return
+        }
+        if (requestCode == archiveFixtureRead || requestCode == archiveFixtureWrite) {
+            val transfer = archiveTransfer
+            if (transfer == null) {
+                pendingDocument = null; pendingCode = 0
+                reply.error("ARCHIVE_UNAVAILABLE", "Archive transfer unavailable", null)
+            } else transferArchiveFixture(uri, transfer, requestCode == archiveFixtureWrite, reply)
             return
         }
         if (requestCode == streamPhotoDocument || requestCode == streamAudioDocument) {
@@ -666,6 +804,11 @@ class MainActivity : FlutterActivity() {
             if (call.method in setOf("read", "write")) startDocument(call, result)
             else result.notImplemented()
         }
+        archiveFixtureChannel = MethodChannel(messenger, "navin_journal/consumer_archive_fixture_v5")
+        archiveFixtureChannel?.setMethodCallHandler { call, result ->
+            if (call.method == "export" || call.method == "import") startArchiveFixture(call, result)
+            else result.notImplemented()
+        }
         mediaChannel = MethodChannel(messenger, "navin_journal/consumer_media_v1")
         mediaChannel?.setMethodCallHandler { call, result ->
             when(call.method) {
@@ -817,6 +960,8 @@ class MainActivity : FlutterActivity() {
         storageChannel?.setMethodCallHandler(null)
         preferencesChannel?.setMethodCallHandler(null)
         backupChannel?.setMethodCallHandler(null)
+        archiveFixtureChannel?.setMethodCallHandler(null)
+        archiveTransfer = null
         mediaChannel?.setMethodCallHandler(null)
         rangePreview?.let { finishRangePreview(it, "destroyed", true) }
         rangePreviewChannel?.setMethodCallHandler(null)

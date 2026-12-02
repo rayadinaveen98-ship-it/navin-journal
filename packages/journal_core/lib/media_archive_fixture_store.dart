@@ -14,6 +14,46 @@ class MediaRestoreCandidate {
 
 class MediaArchiveFixtureStore {
   static const candidatePrefix='.navin-v5-candidate-';
+  static const maxSpoolBytes=StreamingMediaArchive.maxMediaTotal+32*1024*1024;
+
+  /// Fixture-only encrypted file spool. Caller passes a trusted, unique,
+  /// private path. Exclusive create prevents overwriting existing files.
+  /// Success requires a full authenticated reread, not just file existence.
+  /// Failed/uncertain spool is left for explicit reconciliation.
+  static Future<Map<String,Object>> exportVerifiedSpool({
+    required String path,required TestVaultKey key,required EncryptedMediaStore media,
+    required RecoveryKey recoveryKey,required File spool})async{
+    final parent=spool.parent;
+    if(await FileSystemEntity.type(parent.path,followLinks:false)!=FileSystemEntityType.directory||
+      await FileSystemEntity.type(spool.path,followLinks:false)!=FileSystemEntityType.notFound){
+      throw const ArchiveRejected();
+    }
+    await spool.create(exclusive:true);
+    final output=await spool.open(mode:FileMode.writeOnly);
+    var length=0;
+    try{
+      await export(path:path,key:key,media:media,recoveryKey:recoveryKey,write:(bytes)async{
+        if(bytes.length>ChunkedMediaCodec.chunkBytes||length+bytes.length>maxSpoolBytes){
+          throw const ArchiveRejected();
+        }
+        await output.writeFrom(bytes);length+=bytes.length;
+      });
+      await output.flush();
+    }finally{await output.close();}
+    final input=await spool.open(mode:FileMode.read);
+    final digest=Sha256().newHashSink();
+    var consumed=0;
+    try{
+      if(await input.length()!=length)throw const ArchiveRejected();
+      await StreamingMediaArchive().verify(recoveryKey:recoveryKey,read:(maximum)async{
+        final bytes=await input.read(maximum);
+        consumed+=bytes.length;digest.add(bytes);return bytes;
+      });
+      if(consumed!=length)throw const ArchiveRejected();
+    }finally{digest.close();await input.close();}
+    final hex=(await digest.hash()).bytes.map((b)=>b.toRadixString(16).padLeft(2,'0')).join();
+    return {'length':length,'sha256':hex};
+  }
   static ArchiveMediaRecord _row(Map<String,Object?> m)=>ArchiveMediaRecord(
     identity:MediaBlobIdentity(entryId:m['entryId'] as String,
       attachmentId:m['attachmentId'] as String,plaintextLength:m['length'] as int),

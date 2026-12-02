@@ -228,6 +228,17 @@ class MetadataStorageWorker {
   Future<void> reorder({required List<String> expectedOrder,required List<String> newOrder}) async {
     await _call('reorder',{'expectedOrder':expectedOrder,'newOrder':newOrder});
   }
+  /// Internal fixture-only private spool export. The host owns the
+  /// exclusive lease and spool path; never accept an external URI or path.
+  Future<Map<String,dynamic>> exportV5SpoolFixture(RecoveryKey recoveryKey,String spoolPath)async{
+    if(!mediaFixture)throw const MetadataWorkerUnavailable();
+    final bytes=recoveryKey.snapshot();
+    try{
+      return Map<String,dynamic>.from(await _call('export_v5_spool',
+        {'key':TransferableTypedData.fromList([bytes]),'path':spoolPath},
+        timeout:const Duration(minutes:20)) as Map);
+    }finally{bytes.fillRange(0,bytes.length,0);}
+  }
   Future<Uint8List> exportV4(RecoveryKey recoveryKey) async {
     if(mediaFixture)throw const MetadataWorkerUnavailable();
     final bytes = recoveryKey.snapshot();
@@ -437,6 +448,16 @@ Future<Object?> _dispatchMetadata(MetadataFixtureStore s,String action,Map<Strin
     case 'reorder':
       await s.reorder(expectedOrder:strings('expectedOrder'),newOrder:strings('newOrder'));
       return null;
+    case 'export_v5_spool':
+      final media=s.mediaFixture;
+      if(media==null)throw const JournalUnavailable();
+      final raw=(d['key'] as TransferableTypedData).materialize().asUint8List();
+      RecoveryKey? recovery;
+      try{
+        final owned=RecoveryKey.fromBytes(raw);recovery=owned;
+        return await MediaArchiveFixtureStore.exportVerifiedSpool(path:s.path,key:s.key,
+          media:media,recoveryKey:owned,spool:File(str('path')));
+      }finally{raw.fillRange(0,raw.length,0);recovery?.destroy();}
     case 'export':
       final raw = (d['key'] as TransferableTypedData).materialize().asUint8List();
       RecoveryKey? key;

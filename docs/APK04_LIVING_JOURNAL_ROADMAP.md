@@ -63,3 +63,5 @@ R05-D2b-2 (2026-12-02): isolated Android range decoder/player and Flutter fixtur
 R05-E1 (2026-12-02): isolated V5 encrypted streaming archive codec staged; authenticated metadata, per-file streaming media, footer/EOF completeness, retained retired identities and bounded catalog. Three tests authored, not run. Next E2 real catalog export/restore staging and large-file tests, then SAF/host integration. V2/V3/V4 unchanged; active app still 2 MiB. No CI.
 
 R05-E2 (2026-12-02): real catalog V5 export, bounded writes, destination-key encrypted candidate restore, retired identity preservation, independent reopen and explicit legacy restore/migrate path staged; three regression cases authored, not run. Next E3 worker/SAF readback, candidate durability/reservations and host integration. Active app still 2 MiB; no CI.
+
+R05-E3a (2026-12-02): verified encrypted private spool export, fixture worker export RPC, additive Android SAF bounded file copy and provider digest readback, Dart transport and four mock cases staged. No compilation/tests. E3b candidate/restore activation remains; existing 2 MiB application and V4 backup unchanged.
