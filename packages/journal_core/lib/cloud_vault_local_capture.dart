@@ -2,7 +2,7 @@ part of 'journal_vault.dart';
 
 /// R07-D3b3a: atomic local rich-edit capture in the SAME encrypted
 /// schema-5 fixture database. Dispatch is handled by the separate fixture
-/// bridge; no live writer or repeated unresolved offline edits.
+/// bridge; ordered immutable pending chains, no live writer.
 /// Caller owns exclusive vault lease and supplies a new random operation
 /// ID before saving; on unknown ACK use readCapture, never reseal/retry.
 class CloudVaultLocalCaptureFixture {
@@ -36,10 +36,13 @@ class CloudVaultLocalCaptureFixture {
       try{
         final proposed=_helper._parse(payload);
         final mapping=db.select('SELECT * FROM cloud_entry_map WHERE target_id=?',[h.targetId]).single;
-        final old=MetadataFixtureStore._entryRow(db,mapping['entry_id'] as String,row['local_version'] as int);
+        final entryId=mapping['entry_id'] as String,version=row['local_version'] as int;
+        final old=version==mapping['local_version']?
+          MetadataFixtureStore._entryRow(db,entryId,version):
+          db.select('SELECT * FROM revisions WHERE entry_id=? AND version=?',[entryId,version]).single;
         final snapshot=MetadataFixtureStore._capture(db);
         await MetadataFixtureStore._validate(snapshot);
-        final current=CloudVaultInboundFixture._content(old,MetadataFixtureStore._annotation(snapshot,old['id'] as String,old['version'] as int));
+        final current=CloudVaultInboundFixture._content(old,MetadataFixtureStore._annotation(snapshot,entryId,version));
         final desired={for(final field in current.keys)field:proposed[field]};
         if(await CloudVaultInboundFixture._digest(current)!=await CloudVaultInboundFixture._digest(desired)){
           throw const CloudInboundRejected();
@@ -47,16 +50,17 @@ class CloudVaultLocalCaptureFixture {
         // Verify the preceding revision is the exact base bound in the
         // sealed mutation, not merely an operation with the same ID.
         final prior=db.select('SELECT * FROM revisions WHERE entry_id=? AND version=?',
-          [old['id'],(old['version'] as int)-1]).single;
-        final previous=CloudVaultInboundFixture._content(prior,MetadataFixtureStore._annotation(snapshot,old['id'] as String,(old['version'] as int)-1));
+          [entryId,version-1]).single;
+        final previous=CloudVaultInboundFixture._content(prior,MetadataFixtureStore._annotation(snapshot,entryId,version-1));
         if(await CloudVaultInboundFixture._digest(previous)!=proposed['baseDigest'])throw const CloudInboundRejected();
       }finally{payload.fillRange(0,payload.length,0);}
       db.execute('COMMIT');return op;
     }finally{handle?.close();secret.fillRange(0,secret.length,0);}
   }
 
-  /// One pending operation per target. A second edit is explicitly rejected
-  /// until acknowledgement/rebase support lands; never overwrite a capture.
+  /// Append a new immutable operation after earlier pending versions.
+  /// The projected remote base is not dispatch authorization; only the
+  /// head may be submitted, after its preceding echo has been consumed.
   Future<SealedCloudOperation> save({required String operationId,required String target,
     required int expectedLocalVersion,required String title,required String body,
     required int? eventAtMs,required String? mood,required List<String> tags,
@@ -75,13 +79,22 @@ class CloudVaultLocalCaptureFixture {
       try{
         _helper._verify(db);
         if(db.select('SELECT singleton FROM cloud_inbox_blocked').isNotEmpty||
-          db.select('SELECT operation_id FROM cloud_local_capture WHERE target_id=? OR operation_id=?',[target,operationId]).isNotEmpty||
+          db.select('SELECT operation_id FROM cloud_local_capture WHERE operation_id=?',[operationId]).isNotEmpty||
           db.select('SELECT operation_id FROM cloud_inbox_receipt WHERE operation_id=?',[operationId]).isNotEmpty){
           throw const CloudInboundRejected();
         }
         final mapping=db.select('SELECT * FROM cloud_entry_map WHERE target_id=?',[target]).single;
         if(mapping['local_version']!=expectedLocalVersion)throw const CloudInboundRejected();
-        final id=mapping['entry_id'] as String,base=mapping['remote_revision'] as int;
+        final id=mapping['entry_id'] as String,remote=mapping['remote_revision'] as int;
+        final chain=db.select('SELECT dispatch_state FROM cloud_local_capture WHERE target_id=? ORDER BY local_version',[target]);
+        if(chain.length>=64||remote+chain.length>=0x7fffffff||
+          chain.any((r)=>r['dispatch_state']=='conflict'||r['dispatch_state']=='paused')){
+          throw const CloudInboundRejected();
+        }
+        final base=remote+chain.length;
+        if((db.select('SELECT COUNT(*) AS n FROM cloud_local_capture').single['n'] as int)>=4096){
+          throw const CloudInboundRejected();
+        }
         final old=MetadataFixtureStore._entryRow(db,id,expectedLocalVersion);
         if(old['deleted_at_ms']!=null)throw const CloudInboundRejected();
         MetadataFixtureStore._writable(db,old['journal_id'] as String);
@@ -113,7 +126,7 @@ class CloudVaultLocalCaptureFixture {
         MetadataFixtureStore._putAnnotation(db,id,next,data);
         injectFailure?.call('after_local_edit_before_capture');
         db.execute('UPDATE cloud_entry_map SET local_version=? WHERE target_id=? AND local_version=? AND remote_revision=?',
-          [next,target,expectedLocalVersion,base]);
+          [next,target,expectedLocalVersion,remote]);
         if(db.updatedRows!=1)throw const CloudInboundRejected();
         db.execute('INSERT INTO cloud_local_capture(operation_id,target_id,local_version,base_revision,digest,wire) VALUES(?,?,?,?,?,?)',[operationId,target,next,base,operation.digest,wire]);
         for(final (table,op) in journalWrites){_helper._refreeze(db,table,op,false);}

@@ -135,15 +135,19 @@ class CloudVaultInboundFixture implements CloudInboundStore {
           // Only a previously independently confirmed, byte-exact local
           // operation at the matching global feed sequence may be retired.
           // Competing changes stay pending for explicit conflict handling.
-          if(captures.length!=1||blocked.isNotEmpty||change==null)throw const CloudInboundRejected();
-          final capture=captures.single;
+          if(blocked.isNotEmpty||change==null||
+            captures.any((r)=>r['target_id']!=h.targetId))throw const CloudInboundRejected();
+          final ordered=captures.toList()..sort((a,b)=>(a['local_version'] as int).compareTo(b['local_version'] as int));
+          final capture=ordered.first;
           if(capture['operation_id']!=h.operationId||capture['target_id']!=h.targetId||
             capture['digest']!=operation.digest||capture['wire']!=wire||
             capture['dispatch_state']!='confirmed'||capture['remote_sequence']!=row.sequence||
             capture['base_revision']!=h.expectedRevision)throw const CloudInboundRejected();
           final mapping=db.select('SELECT * FROM cloud_entry_map WHERE target_id=?',[h.targetId]).single;
-          final id=mapping['entry_id'] as String,version=mapping['local_version'] as int;
-          final old=MetadataFixtureStore._entryRow(db,id,version);
+          final id=mapping['entry_id'] as String,version=capture['local_version'] as int;
+          final latest=mapping['local_version'] as int;
+          final old=version==latest?MetadataFixtureStore._entryRow(db,id,version):
+            db.select('SELECT * FROM revisions WHERE entry_id=? AND version=?',[id,version]).single;
           final snapshot=MetadataFixtureStore._capture(db);
           await MetadataFixtureStore._validate(snapshot);
           final content=_content(old,MetadataFixtureStore._annotation(snapshot,id,version));
@@ -159,7 +163,7 @@ class CloudVaultInboundFixture implements CloudInboundStore {
             ('cloud_checkpoint','UPDATE'),('cloud_local_capture','DELETE')];
           for(final (table,op) in writes){_unfreeze(db,table,op,true);}
           db.execute('UPDATE cloud_entry_map SET remote_revision=? WHERE target_id=? AND remote_revision=? AND local_version=?',
-            [h.expectedRevision+1,h.targetId,h.expectedRevision,version]);
+            [h.expectedRevision+1,h.targetId,h.expectedRevision,latest]);
           if(db.updatedRows!=1)throw const CloudInboundRejected();
           db.execute('INSERT INTO cloud_inbox_receipt VALUES(?,?,?,?,?,?,?,?)',
             [row.sequence,row.head,h.operationId,operation.digest,h.targetId,h.expectedRevision+1,wire,'ownEcho']);

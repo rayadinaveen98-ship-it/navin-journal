@@ -44,9 +44,9 @@ void main(){
   CloudVaultLocalCaptureFixture open({void Function(String)? fault})=>CloudVaultLocalCaptureFixture(
     path:path,key:key,media:media,namespace:ns,injectFailure:fault);
   Future<Map<String,dynamic>> inspect()=>CloudVaultPreparation.inspectFixture(path:path,key:key,media:media,vault:ns.vaultId,epoch:ns.epoch);
-  Future<SealedCloudOperation> save({String operationId=id,int version=1,String mood='happy',void Function(String)? fault})=>
+  Future<SealedCloudOperation> save({String operationId=id,int version=1,String mood='happy',String body='తెలుగు new',void Function(String)? fault})=>
     open(fault:fault).save(operationId:operationId,target:target,expectedLocalVersion:version,
-      title:'New',body:'తెలుగు new',eventAtMs:null,mood:mood,tags:['Cinema'],favorite:true,
+      title:'New',body:body,eventAtMs:null,mood:mood,tags:['Cinema'],favorite:true,
       spans:[{'start':0,'end':2,'marks':['bold']}],recoverySecret:secret);
   setUp(()async{
     root=await Directory.systemTemp.createTemp('nj-local-capture-');path=root.path+'/vault.db';
@@ -85,7 +85,7 @@ void main(){
     await expectLater(save(),throwsA(isA<CloudInboundRejected>()));
     expect((await open().readCapture(id,secret))!.digest,recovered!.digest);
   });
-  test('second unresolved local edit and incoming echo both fail closed',()async{
+  test('unchanged local edit and unconfirmed echo both fail closed',()async{
     final op=await save();
     await expectLater(save(operationId:id2,version:2),throwsA(isA<CloudInboundRejected>()));
     final c=CloudInboundCoordinator(namespace:ns,feed:Feed(op),
@@ -158,6 +158,55 @@ void main(){
     final retry=CloudInboundCoordinator(namespace:ns,feed:Feed(op),
       store:CloudVaultInboundFixture(path:path,key:key,media:media,namespace:ns),recoverySecret:secret);
     try{expect(await retry.step(),CloudInboundResult.ownEcho);}finally{retry.close();}
+  });
+
+  test('three offline edits remain immutable and dispatch only after preceding echo',()async{
+    const id3='dddddddddddddddddddddddddddddddd';
+    final first=await save();
+    final second=await save(operationId:id2,version:2,body:'Second offline');
+    final third=await save(operationId:id3,version:3,body:'Third offline');
+    expect([first.header.expectedRevision,second.header.expectedRevision,third.header.expectedRevision],[0,1,2]);
+    expect((await open().readCapture(id,secret))!.bytes,first.bytes);
+    expect((await open().readCapture(id2,secret))!.bytes,second.bytes);
+    expect((await inspect())['metadata']['entries'][0]['body'],'Third offline');
+    final port=DispatchPort();
+    final bridge=CloudVaultDispatchFixture(capture:open(),port:port);
+    expect(await bridge.step(id2,secret),CloudDispatchResult.retryDeferred);
+    expect(port.commits,0);
+    expect(await bridge.step(id,secret),CloudDispatchResult.verified);
+    expect(await bridge.step(id3,secret),CloudDispatchResult.retryDeferred);
+    final receiver=CloudInboundCoordinator(namespace:ns,feed:Feed(first),
+      store:CloudVaultInboundFixture(path:path,key:key,media:media,namespace:ns),recoverySecret:secret);
+    try{expect(await receiver.step(),CloudInboundResult.ownEcho);}finally{receiver.close();}
+    final state=await inspect();
+    expect(state['metadata']['entries'][0]['body'],'Third offline');
+    expect(state['metadata']['entries'][0]['version'],4);
+    expect(state['metadata']['revisions'],hasLength(3));
+    expect(state['mappings'][0]['remote_revision'],1);
+    expect(await open().readCapture(id,secret),isNull);
+    expect((await open().readCapture(id2,secret))!.digest,second.digest);
+    final next=DispatchPort()..revision=1..sequence=2;
+    expect(await CloudVaultDispatchFixture(capture:open(),port:next).step(id2,secret),CloudDispatchResult.verified);
+    expect(next.commits,1);
+  });
+  test('failed second offline save retains first capture and prior local revision',()async{
+    final first=await save();
+    await expectLater(save(operationId:id2,version:2,body:'Second offline',
+      fault:(p){if(p=='after_local_edit_before_capture')throw StateError('fixture');}),throwsStateError);
+    expect((await open().readCapture(id,secret))!.digest,first.digest);
+    expect(await open().readCapture(id2,secret),isNull);
+    expect((await inspect())['metadata']['entries'][0]['version'],2);
+  });
+  test('competing revision stops dispatch of later immutable operations',()async{
+    await save();
+    final second=await save(operationId:id2,version:2,body:'Second offline');
+    final port=DispatchPort()..revision=1;
+    final bridge=CloudVaultDispatchFixture(capture:open(),port:port);
+    expect(await bridge.step(id,secret),CloudDispatchResult.conflict);
+    expect(await bridge.step(id2,secret),CloudDispatchResult.retryDeferred);
+    expect(port.commits,0);
+    expect((await open().readCapture(id2,secret))!.digest,second.digest);
+    expect((await inspect())['metadata']['entries'][0]['body'],'Second offline');
   });
 
 }

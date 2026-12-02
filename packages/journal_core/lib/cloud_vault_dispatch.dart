@@ -59,6 +59,18 @@ class CloudVaultDispatchFixture {
       if(operation==null)return CloudDispatchResult.idle;
       final before=_read(operationId);
       if(before==null||before['digest']!=operation.digest)throw const CloudInboundRejected();
+      // Projected bases are not independently dispatchable. Reopen and
+      // require the earliest retained version and exact acknowledged base.
+      final db=_helper._open(true);
+      try{
+        db.execute('BEGIN');_helper._verify(db);
+        final h=operation.header;
+        final head=db.select('SELECT operation_id FROM cloud_local_capture WHERE target_id=? ORDER BY local_version LIMIT 1',[h.targetId]).single;
+        final map=db.select('SELECT remote_revision FROM cloud_entry_map WHERE target_id=?',[h.targetId]).single;
+        final eligible=head['operation_id']==operationId&&map['remote_revision']==h.expectedRevision;
+        db.execute('COMMIT');
+        if(!eligible)return CloudDispatchResult.retryDeferred;
+      }finally{db.close();}
       final state=before['dispatch_state'],attempts=before['attempts'] as int;
       if(state=='confirmed')return CloudDispatchResult.verified;
       if(state=='conflict')return CloudDispatchResult.conflict;
