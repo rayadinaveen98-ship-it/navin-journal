@@ -90,6 +90,13 @@ class MediaFileManifest {
     final mac=await keys._sign(utf8.encode(jsonEncode(_payload(id,name,mime,digest))));
     return MediaFileManifest._(identity:id,name:name,mime:mime,cipherSha256:digest,mac:mac);
   }
+  /// Restore a retired identity WITHOUT resurrecting its ciphertext.
+  /// Only an authenticated retired archive record may use this sentinel;
+  /// it must never be inserted as a live manifest.
+  static Future<MediaFileManifest> restoredRetiredFixture(MediaVaultKeys keys,
+    MediaBlobIdentity id,String name,String mime)=>
+    _create(keys,id,name,mime,List.filled(64,'0').join());
+
   static Future<MediaFileManifest> authenticate(Map<String,Object?> raw,MediaVaultKeys keys)async{
     // Freeze small primitive map before any asynchronous operation.
     final map=Map<String,Object?>.of(raw);
@@ -209,6 +216,39 @@ class EncryptedMediaStore {
       throw const MediaStoreRejected();
     }
   });
+
+  /// Incremental destination writer for a private, uncommitted restore
+  /// candidate. Individual files may publish inside that candidate before
+  /// archive completion, but the candidate must remain quarantined.
+  Future<MediaRestoreWriter> beginRestoreFixture({required MediaBlobIdentity identity,
+    required String name,required String mime})async{
+    if(_busy)throw const MediaStoreRejected();
+    _busy=true;
+    RandomAccessFile? handle;
+    Uint8List? key;
+    try{
+      await _checkRoot();
+      MediaFileManifest.validateLabel(name,mime);
+      final target=_file(identity);
+      if(await FileSystemEntity.type(target.path,followLinks:false)!=FileSystemEntityType.notFound){
+        throw const MediaStoreRejected();
+      }
+      final rng=math.Random.secure();
+      final suffix=_hex(List<int>.generate(16,(_)=>rng.nextInt(256)));
+      final stage=File(_path('.stage-'+identity.attachmentId+'-'+suffix+'.njm'));
+      await stage.create(exclusive:true);
+      final opened=await stage.open(mode:FileMode.writeOnly);
+      handle=opened;
+      final owned=keys._blobCopy();key=owned;
+      final codec=ChunkedMediaCodec(),header=codec.newRecordHeader(identity);
+      await opened.writeFrom(header);
+      return MediaRestoreWriter._(this,identity,name,mime,stage,target,opened,owned,header);
+    }catch(_){
+      key?.fillRange(0,key.length,0);
+      try{await handle?.close();}finally{_busy=false;}
+      rethrow;
+    }
+  }
 
   /// Open one pinned read session under the caller's exclusive vault lease.
   /// Hold the same file descriptor for all reads. Every chunk digest is
@@ -332,5 +372,67 @@ class VerifiedMediaReader {
     if(_busy)throw const MediaStoreRejected();
     _closed=true;_key.fillRange(0,_key.length,0);
     try{await _handle.close();}finally{_release();}
+  }
+}
+
+
+/// One sequential writer in a quarantined restore candidate. No plaintext
+/// disk output; caller must abort on any incomplete archive/error.
+class MediaRestoreWriter {
+  MediaRestoreWriter._(this._store,this.identity,this.name,this.mime,this._stage,
+    this._target,this._handle,this._key,this._header);
+  final EncryptedMediaStore _store;
+  final MediaBlobIdentity identity;
+  final String name,mime;
+  final File _stage,_target;
+  final RandomAccessFile _handle;
+  final Uint8List _key,_header;
+  final _plainHash=Sha256().newHashSink();
+  int _offset=0,_index=0;
+  bool _busy=false,_closed=false,_failed=false,_hashClosed=false;
+  Future<void> append(int offset,Uint8List bytes)async{
+    if(_closed||_busy||_failed||offset!=_offset||_index>=identity.chunkCount){
+      throw const MediaStoreRejected();
+    }
+    _busy=true;
+    try{
+      final record=await ChunkedMediaCodec().encryptRecord(identity:identity,
+        mediaKey:_key,header:_header,index:_index,plaintext:bytes);
+      _plainHash.add(bytes);
+      await _handle.writeFrom(record);
+      _offset+=bytes.length;_index++;
+    }catch(_){_failed=true;rethrow;}
+    finally{_busy=false;}
+  }
+  Future<MediaFileManifest> finish()async{
+    if(_closed||_busy||_failed||_offset!=identity.plaintextLength||
+      _index!=identity.chunkCount)throw const MediaStoreRejected();
+    _closed=true;
+    try{
+      try{await _handle.flush();}finally{await _handle.close();}
+      _plainHash.close();_hashClosed=true;
+      final expected=base64Encode((await _plainHash.hash()).bytes);
+      final digest=await _store._verify(_stage,identity,legacyPlainSha256:expected);
+      final manifest=await MediaFileManifest._create(_store.keys,identity,name,mime,digest);
+      await NativeRestorePublisher().publishMediaFile(staging:_stage,destination:_target,
+        injectFailure:_store.injectFailure);
+      if(!_equal(await _store._verify(_target,identity,legacyPlainSha256:expected),digest)){
+        throw const MediaStoreRejected();
+      }
+      return manifest;
+    }finally{
+      if(!_hashClosed){_plainHash.close();_hashClosed=true;}
+      _key.fillRange(0,_key.length,0);_store._busy=false;
+    }
+  }
+  Future<void> abort()async{
+    if(_closed)return;
+    if(_busy)throw const MediaStoreRejected();
+    _closed=true;
+    try{await _handle.close();}
+    finally{
+      if(!_hashClosed){_plainHash.close();_hashClosed=true;}
+      _key.fillRange(0,_key.length,0);_store._busy=false;
+    }
   }
 }

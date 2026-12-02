@@ -118,7 +118,7 @@ class MediaCatalogMigration {
       [manifest.identity.attachmentId,manifest.identity.entryId,manifest.identity.entryId,json]);
   }
   static Future<List<Map<String,Object?>>> _records(Database db,EncryptedMediaStore media,
-    {required bool verifyFiles})async{
+    {required bool verifyFiles,bool includeRetired=false})async{
     final stats=db.select('SELECT COUNT(*) AS n, COALESCE(SUM(length(CAST(manifest_json AS BLOB))),0) AS bytes FROM '+_table).single;
     if((stats['n'] as int)>10000||(stats['bytes'] as int)>16*1024*1024)throw const JournalUnavailable();
     final rows=db.select('SELECT attachment_id,entry_id,live_entry_id,manifest_json,retired FROM '+_table+' ORDER BY attachment_id');
@@ -134,6 +134,7 @@ class MediaCatalogMigration {
         if(verifyFiles)await media.verify(record);
         result.add(record);
       }else if(row['retired']!=1||row['live_entry_id']!=null){throw const JournalUnavailable();}
+      if(includeRetired&&row['retired']==1)result.add({...record,'retired':true});
     }
     return result;
   }
@@ -142,7 +143,7 @@ class MediaCatalogMigration {
   /// Manifests are separate; callers must never export this as legacy V4.
   static Future<MediaCatalogInspection> inspectFixture({required String path,
     required TestVaultKey key,required EncryptedMediaStore media,
-    bool verifyFiles=true})async{
+    bool verifyFiles=true,bool includeRetired=false})async{
     final db=MetadataMigration._open(path,key,readOnly:true);
     try{
       db.execute('BEGIN');
@@ -150,7 +151,7 @@ class MediaCatalogMigration {
         _verifySchema(db);
         final metadata=_metadata(db,DateTime.now().toUtc().toIso8601String());
         await _validateMetadata(metadata);
-        final records=await _records(db,media,verifyFiles:verifyFiles);
+        final records=await _records(db,media,verifyFiles:verifyFiles,includeRetired:includeRetired);
         db.execute('COMMIT');
         return MediaCatalogInspection._(metadata,records);
       }catch(_){try{db.execute('ROLLBACK');}catch(_){}rethrow;}

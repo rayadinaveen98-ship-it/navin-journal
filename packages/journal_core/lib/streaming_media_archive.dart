@@ -129,7 +129,12 @@ class StreamingMediaArchive {
       if(box.nonce.length!=12||box.mac.bytes.length!=16||box.cipherText.length!=plaintext.length){
         throw const ArchiveRejected();
       }
-      Future<void> emit(Uint8List bytes)async{hash.add(bytes);await write(bytes);}
+      Future<void> emit(Uint8List bytes)async{
+        for(var offset=0;offset<bytes.length;offset+=ChunkedMediaCodec.chunkBytes){
+          final part=Uint8List.sublistView(bytes,offset,math.min(bytes.length,offset+ChunkedMediaCodec.chunkBytes));
+          hash.add(part);await write(part);
+        }
+      }
       await emit(header);
       await emit(Uint8List.fromList(box.nonce));
       await emit(Uint8List.fromList(box.cipherText));

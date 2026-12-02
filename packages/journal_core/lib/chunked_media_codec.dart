@@ -165,6 +165,29 @@ class ChunkedMediaCodec {
     finally{_wipe(owned);}
   }
 
+  /// Incremental fixture restore primitive. A new generation per file;
+  /// caller must write each index exactly once in order and verify the
+  /// complete result before registering it in the catalog.
+  Uint8List newRecordHeader(MediaBlobIdentity identity)=>_header(identity);
+  Future<Uint8List> encryptRecord({required MediaBlobIdentity identity,
+    required Uint8List mediaKey,required Uint8List header,required int index,
+    required Uint8List plaintext})async{
+    if(mediaKey.length!=32||!_matchesHeader(header,identity)||
+      index<0||index>=identity.chunkCount)throw const MediaCodecRejected();
+    final length=math.min(chunkBytes,identity.plaintextLength-index*chunkBytes);
+    if(plaintext.length!=length)throw const MediaCodecRejected();
+    final owned=Uint8List.fromList(mediaKey);
+    try{
+      final box=await _cipher.encrypt(plaintext,secretKey:SecretKey(owned),
+        aad:_aad(header,identity,index,length));
+      if(box.nonce.length!=12||box.mac.bytes.length!=16||box.cipherText.length!=length){
+        throw const MediaCodecRejected();
+      }
+      return Uint8List.fromList([...box.nonce,...box.cipherText,...box.mac.bytes]);
+    }catch(_){throw const MediaCodecRejected();}
+    finally{_wipe(owned);}
+  }
+
   /// Authenticate one complete encrypted record from a previously pinned
   /// header/generation. This alone is NOT proof of whole-object integrity.
   /// Callers must first verify full ciphertext against the authoritative
