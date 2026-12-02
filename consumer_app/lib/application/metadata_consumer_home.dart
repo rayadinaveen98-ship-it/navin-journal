@@ -14,6 +14,7 @@ import '../library/metadata_page_reader.dart';
 import '../settings/local_preferences.dart';
 import '../settings/metadata_profile_screen.dart';
 import '../writing/metadata_writing_studio.dart';
+import '../writing/interrupted_save_screen.dart';
 import 'metadata_today_model.dart';
 
 /// Only one destination is mounted at once. Never retain hidden search
@@ -58,6 +59,7 @@ class _MetadataConsumerHomeState extends State<MetadataConsumerHome>{
     };
   }
   @override Widget build(BuildContext context){
+    if(widget.worker.recoveryPending)return InterruptedSaveScreen(worker:widget.worker,onRecovered:(){if(mounted)setState((){});});
     final p=JournalPalette.of(context);
     return Scaffold(appBar:AppBar(title:Row(children:[
       if(!_profile)...[const FoldedPage(size:28,decorative:true),const SizedBox(width:10)],

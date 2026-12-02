@@ -47,14 +47,10 @@ class _MetadataCommitPort implements DraftCommitPort {
     if(unknownAcknowledgement || worker.requiresReopen)throw const MetadataWorkerUnknownAcknowledgement();
     final fields={'entryId':entryId,'journalId':journalId,...MetadataDraft._(content).fields};
     try{
-      if(expectedVersion==0){
-        await worker.createEntry(fields);
-        return CommitReceipt(entryId,1);
-      }
-      final next=await worker.edit({...fields,'expectedVersion':expectedVersion});
+      final next=await worker.saveEditor({...fields,'expectedVersion':expectedVersion});
       // The engine returns the same version only after an exact content and
       // annotation comparison inside its write transaction.
-      if(next==expectedVersion)return CommitReceipt(entryId,next,verifiedUnchanged:true);
+      if(expectedVersion>0&&next==expectedVersion)return CommitReceipt(entryId,next,verifiedUnchanged:true);
       if(next!=expectedVersion+1){
         unknownAcknowledgement=true;
         throw const MetadataWorkerUnknownAcknowledgement();

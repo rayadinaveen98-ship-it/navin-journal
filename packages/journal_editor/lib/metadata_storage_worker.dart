@@ -10,6 +10,7 @@ import 'package:navin_journal_core/encrypted_media_store.dart';
 import 'package:navin_journal_core/chunked_media_codec.dart';
 import 'dart:typed_data';
 import 'metadata_discovery_query.dart';
+import 'editor_save_checkpoint.dart';
 import 'package:navin_journal_core/journal_vault.dart';
 import 'package:navin_journal_encrypted_spike/encrypted_journal_spike.dart';
 import 'package:navin_journal_recovery_archive_spike/recovery_archive.dart';
@@ -36,7 +37,9 @@ class MetadataStorageWorker {
   bool _busy = false, _closed = false, _poisoned = false;
   final bool mediaFixture;
   bool _mediaReaderOpen=false;
-  MetadataStorageWorker._(this._commands, this._exitPort, this._exited,{required this.mediaFixture});
+  MetadataStorageWorker._(this._commands, this._exitPort, this._exited,{required this.mediaFixture,required bool recoveryPending}):_recoveryPending=recoveryPending;
+  bool _recoveryPending;
+  bool get recoveryPending=>_recoveryPending;
   bool get requiresReopen => _poisoned;
   bool get busy => _busy||_mediaReaderOpen;
 
@@ -61,8 +64,8 @@ class MetadataStorageWorker {
       final result = await Future.any<Object?>([
         ready.first, exited.then<Object?>((_) => null),
       ]).timeout(const Duration(seconds:60));
-      if (result is! SendPort) throw const MetadataWorkerUnavailable();
-      return MetadataStorageWorker._(result,exit,exited,mediaFixture:mediaRoot!=null);
+      if(result is! List||result.length!=2||result[0] is! SendPort||result[1] is! bool)throw const MetadataWorkerUnavailable();
+      return MetadataStorageWorker._(result[0] as SendPort,exit,exited,mediaFixture:mediaRoot!=null,recoveryPending:result[1] as bool);
     } catch (_) {
       // Startup performs reads only, not migration or mutation.
       isolate?.kill(priority:Isolate.immediate);
@@ -208,6 +211,19 @@ class MetadataStorageWorker {
     if(!mediaFixture)throw const MetadataWorkerUnavailable();
     return List<String>.from(await _call('media_inventory',{}) as List);
   }
+  Future<int> saveEditor(Map<String,Object?> fields)async{
+    try{return await _call('editor_save',fields) as int;}
+    on MetadataWorkerUnknownAcknowledgement{_recoveryPending=true;rethrow;}
+  }
+  Future<Map<String,Object?>?> pendingEditorSave()async{
+    final value=await _call('editor_pending',{});
+    return value==null?null:Map<String,Object?>.from(value as Map);
+  }
+  Future<bool> recoverEditorSave()async{
+    final result=await _call('editor_recover',{})==true;
+    if(result)_recoveryPending=false;
+    return result;
+  }
   Future<int> edit(Map<String,Object?> fields) async =>
     await _call('edit',fields) as int;
   Future<void> createEntry(Map<String,Object?> fields) async { await _call('create_entry',fields); }
@@ -265,6 +281,7 @@ Future<void> _metadataLoop(List<Object?> init) async {
   TestVaultKey? key;
   MediaVaultKeys? mediaKeys;
   VerifiedMediaReader? reader;
+  EditorSaveCheckpoint? checkpoint;
   ReceivePort? commands;
   try {
     final ownedKey = TestVaultKey.fromBytes(raw);
@@ -275,6 +292,8 @@ Future<void> _metadataLoop(List<Object?> init) async {
       final derived=await MediaVaultKeys.derive(raw,init[4] as String);
       mediaKeys=derived;media=EncryptedMediaStore(root:Directory(mediaRoot),keys:derived);
     }
+    final saveCheckpoint=await EditorSaveCheckpoint.open(File(init[1] as String).parent,raw);
+    checkpoint=saveCheckpoint;
     raw.fillRange(0,raw.length,0);
     final store = MetadataFixtureStore(path:init[1] as String,key:ownedKey,mediaFixture:media);
     final projection=await store.readProjection();
@@ -286,7 +305,7 @@ Future<void> _metadataLoop(List<Object?> init) async {
     }
     final port = ReceivePort();
     commands = port;
-    ready.send(port.sendPort);
+    ready.send([port.sendPort,await saveCheckpoint.pending()]);
     await for (final dynamic request in port) {
       if (request is! List || request.length != 3) continue;
       final action = request[1];
@@ -296,7 +315,24 @@ Future<void> _metadataLoop(List<Object?> init) async {
       try {
         final data = Map<String,Object?>.from(request[2] as Map);
         Object? result;
-        if(action=='media_reader_open'){
+        if(action=='editor_pending'){
+          result=await saveCheckpoint.read();
+        }else if(action=='editor_recover'){
+          if(reader!=null)throw const JournalUnavailable();
+          final pending=await saveCheckpoint.read();
+          result=pending==null?true:await _reconcileEditorSave(store,saveCheckpoint,pending)!=null;
+        }else if(action=='editor_save'){
+          if(reader!=null||await saveCheckpoint.pending())throw const JournalUnavailable();
+          final frozen=EditorSaveCheckpoint.validate(data);
+          final state=await _editorState(store,frozen);
+          if(state==null)throw const JournalConflict();
+          await saveCheckpoint.prepare(frozen);
+          final version=await _reconcileEditorSave(store,saveCheckpoint,frozen);
+          if(version==null)throw const JournalUnavailable();
+          result=version;
+        }else if(await saveCheckpoint.pending()&&!{'catalog','entry','discover'}.contains(action)){
+          throw const JournalUnavailable();
+        }else if(action=='media_reader_open'){
           if(reader!=null)throw const JournalUnavailable();
           final opened=await store.openMediaReaderFixture(data['entryId'] as String,data['id'] as String);
           reader=opened;
@@ -321,7 +357,46 @@ Future<void> _metadataLoop(List<Object?> init) async {
       }
     }
   } catch (_) { ready.send(null); }
-  finally { try{await reader?.close();}finally{raw.fillRange(0,raw.length,0); key?.destroy(); mediaKeys?.destroy(); commands?.close();} }
+  finally { try{await reader?.close();}finally{raw.fillRange(0,raw.length,0); key?.destroy(); mediaKeys?.destroy(); checkpoint?.close(); commands?.close();} }
+}
+
+
+// Current exact saved snapshot or a verified writable base. Never replay
+// against a moved/trashed page or competing version.
+Future<({int version,bool exact})?> _editorState(MetadataFixtureStore s,Map<String,Object?> d)async{
+  final state=await s.readProjection(),id=d['entryId'],journal=d['journalId'],expected=d['expectedVersion'] as int;
+  final writable=(state['journals'] as List).where((j)=>j['id']==journal&&j['archived']==false&&j['deletedAtMs']==null);
+  if(writable.length!=1)return null;
+  final entries=(state['entries'] as List).where((e)=>e['id']==id).toList();
+  if(entries.isEmpty)return expected==0?(version:0,exact:false):null;
+  final e=entries.single as Map;
+  if(e['journalId']!=journal||e['deletedAtMs']!=null)return null;
+  final version=e['version'] as int;
+  if(version!=expected&&version!=expected+1)return null;
+  final annotations=(state['annotations'] as List).where((a)=>a['entryId']==id&&a['version']==version);
+  final a=annotations.isEmpty?null:annotations.single as Map;
+  final exact=e['title']==d['title']&&e['body']==d['body']&&e['eventAtMs']==d['eventAtMs']&&
+    a?['mood']==d['mood']&&(a?['favorite']==true)==d['favorite']&&
+    jsonEncode(a?['tags']??[])==jsonEncode(d['tags'])&&jsonEncode(a?['spans']??[])==jsonEncode(d['spans']);
+  if(version==expected+1&&!exact)return null;
+  return (version:version,exact:exact);
+}
+Future<int?> _reconcileEditorSave(MetadataFixtureStore s,EditorSaveCheckpoint checkpoint,Map<String,Object?> d)async{
+  final before=await _editorState(s,d);
+  if(before==null)return null;
+  final expected=d['expectedVersion'] as int;
+  var version=before.version;
+  if(!before.exact){
+    if(version!=expected)return null;
+    if(expected==0){
+      await _dispatchMetadata(s,'create_entry',d);version=1;
+    }else{version=await _dispatchMetadata(s,'edit',d) as int;}
+  }
+  final after=await _editorState(s,d);
+  if(after==null||!after.exact||after.version!=version||
+    (version!=expected+1&&!(expected>0&&version==expected)))throw const JournalUnavailable();
+  await checkpoint.clearVerified(d);
+  return version;
 }
 
 Future<Object?> _dispatchMetadata(MetadataFixtureStore s,String action,Map<String,Object?> d) async {

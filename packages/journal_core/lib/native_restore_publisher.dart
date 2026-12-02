@@ -466,6 +466,21 @@ class NativeRestorePublisher {
     _sync(parent,directory:true);
   }
 
+  /// Remove only the fixed editor checkpoint after caller's independent
+  /// content verification under the exclusive vault lease.
+  Future<void> removeVerifiedEditorCheckpoint(File file)async{
+    if(file.uri.pathSegments.last!='editor-save-v1.enc'||
+      await FileSystemEntity.type(file.path,followLinks:false)!=FileSystemEntityType.file||
+      await FileSystemEntity.type(file.parent.path,followLinks:false)!=FileSystemEntityType.directory){
+      throw const NativeRestorePublicationUnavailable();
+    }
+    await file.delete();
+    _sync(file.parent.absolute.path,directory:true);
+    if(await FileSystemEntity.type(file.path,followLinks:false)!=FileSystemEntityType.notFound){
+      throw const NativeRestorePublicationUnavailable();
+    }
+  }
+
   /// QA backup spool durability. No publication, rename or deletion.
   /// Exclusive trusted parent lease required. Only exact paired files.
   Future<void> syncBackupSpool(Directory spool)async{

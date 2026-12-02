@@ -6,6 +6,7 @@ import 'package:navin_journal_core/native_restore_publisher.dart';
 import 'package:navin_journal_editor/metadata_recovery_worker.dart';
 import 'package:navin_journal_editor/media_recovery_fixture_worker.dart';
 import 'package:navin_journal_editor/metadata_editor_session.dart';
+import 'package:navin_journal_editor/editor_save_checkpoint.dart';
 import '../recovery/archive_spool_fixture.dart';
 import 'package:navin_journal_recovery_archive_spike/recovery_archive.dart';
 import 'package:flutter/services.dart';
@@ -116,7 +117,7 @@ class MetadataConsumerVault implements FirstRunPort {
         await _type(_db(dir))!=FileSystemEntityType.file||
         await _type(dir.path+'/envelope.json')!=FileSystemEntityType.file||
         await _type(dir.path+'/media')!=FileSystemEntityType.directory)return false;
-      const files={AccountBindingStore.filename,AccountBindingStore.stageName,'ready-v4','journal.sqlite3','journal.sqlite3-wal','journal.sqlite3-shm','envelope.json'};
+      const files={EditorSaveCheckpoint.filename,EditorSaveCheckpoint.stageName,AccountBindingStore.filename,AccountBindingStore.stageName,'ready-v4','journal.sqlite3','journal.sqlite3-wal','journal.sqlite3-shm','envelope.json'};
       await for(final child in dir.list(followLinks:false)){
         final name=child.path.split(Platform.pathSeparator).last;
         if(name=='media'){if(await _type(child.path)!=FileSystemEntityType.directory)return false;}
@@ -137,7 +138,7 @@ class MetadataConsumerVault implements FirstRunPort {
         final name=child.path.split(Platform.pathSeparator).last;
         if(!top.contains(name)||await _type(child.path)!=(name=='vault'?FileSystemEntityType.directory:FileSystemEntityType.file))return false;
       }
-      const nested={'journal.sqlite3','journal.sqlite3-wal','journal.sqlite3-shm',NativeRestorePublisher.markerName};
+      const nested={EditorSaveCheckpoint.filename,EditorSaveCheckpoint.stageName,'journal.sqlite3','journal.sqlite3-wal','journal.sqlite3-shm',NativeRestorePublisher.markerName};
       if(await _type(_db(dir,restored:true))!=FileSystemEntityType.file)return false;
       await for(final child in Directory(dir.path+'/vault').list(followLinks:false)){
         if(!nested.contains(child.path.split(Platform.pathSeparator).last)||await _type(child.path)!=FileSystemEntityType.file)return false;
@@ -149,7 +150,7 @@ class MetadataConsumerVault implements FirstRunPort {
        await marker.length()!=1||await marker.readAsString()!='3'||
        await _type(_db(dir))!=FileSystemEntityType.file||
        await _type(dir.path+'/envelope.json')!=FileSystemEntityType.file)return false;
-    const allowed={AccountBindingStore.filename,AccountBindingStore.stageName,'ready-v3','journal.sqlite3','journal.sqlite3-wal','journal.sqlite3-shm','envelope.json'};
+    const allowed={EditorSaveCheckpoint.filename,EditorSaveCheckpoint.stageName,AccountBindingStore.filename,AccountBindingStore.stageName,'ready-v3','journal.sqlite3','journal.sqlite3-wal','journal.sqlite3-shm','envelope.json'};
     await for(final child in dir.list(followLinks:false)){
       if(!allowed.contains(child.path.split(Platform.pathSeparator).last)||
          await _type(child.path)!=FileSystemEntityType.file)return false;
@@ -452,7 +453,7 @@ class MetadataConsumerVault implements FirstRunPort {
   /// leaves a blocking marker; no automatic retry or creation.
   Future<void> eraseLocalVault(Future<bool> Function(List<String>) retire)=>_exclusive((root) async{
     final current=_worker,dir=_active(root),marker=_eraseMarker(root);
-    if(current==null||current.busy||current.requiresReopen||!await _absent(marker.path)||
+    if(current==null||current.busy||current.requiresReopen||current.recoveryPending||!await _absent(marker.path)||
       await _legacyRecoveryPending(root)||await _mediaRecoveryPending(root)||!await _absent(_candidate(root).path)||!await _validLayout(dir)){
       throw StateError('Vault not eligible for erase');
     }
