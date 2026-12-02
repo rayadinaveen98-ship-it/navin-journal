@@ -33,6 +33,7 @@ create table nj_cloud_private.object_reservation (
   -- Part lengths/digests are validated by the trusted gateway before reservation.
   parts jsonb not null check (jsonb_typeof(parts) = 'array'),
   verified boolean not null default false,
+  readback_mask integer not null default 0 check (readback_mask between 0 and 16383),
   primary key (vault_id, epoch, object_id)
 );
 create table public.nj_cloud_head (
@@ -170,23 +171,57 @@ end $$;
 revoke all on function public.nj_cloud_reserve(text,text,integer,text,integer,text,jsonb) from public,anon,authenticated;
 grant execute on function public.nj_cloud_reserve(text,text,integer,text,integer,text,jsonb) to service_role;
 
--- Only after trusted gateway reads every reserved object byte back and
--- matches exact digest/size. SQL cannot prove that external I/O occurred.
-create function public.nj_cloud_mark_verified(p_uid text,p_vault text,p_epoch integer,p_object text,p_manifest_digest text)
-returns void language plpgsql security invoker set search_path='' as $$
-declare v public.nj_cloud_vault%rowtype;
+-- The gateway must verify each exact ciphertext before recording a receipt.
+-- A database bitmask is evidence of gateway acknowledgement, not proof
+-- of provider durability. Manifest bit 13, part bits 0..12.
+create function public.nj_cloud_readback(p_uid text,p_vault text,p_epoch integer,p_object text,
+  p_index integer,p_length integer,p_digest text) returns void
+language plpgsql security invoker set search_path='' as $$
+declare v public.nj_cloud_vault%rowtype; o nj_cloud_private.object_reservation%rowtype;
+  expected_length integer; expected_digest text; bit_no integer;
 begin
   select * into v from public.nj_cloud_vault where vault_id=p_vault for update;
   if not found or v.owner_uid is distinct from p_uid or not v.active or v.epoch is distinct from p_epoch
     or not exists(select 1 from nj_cloud_private.enrollment where uid=p_uid and enabled) then
     raise exception 'cloud unavailable' using errcode='42501';
   end if;
-  update nj_cloud_private.object_reservation set verified=true
-    where vault_id=p_vault and epoch=p_epoch and object_id=p_object and manifest_digest=p_manifest_digest;
+  select * into o from nj_cloud_private.object_reservation where vault_id=p_vault and epoch=p_epoch and object_id=p_object;
   if not found then raise exception 'reservation missing'; end if;
+  if p_index=-1 then
+    expected_length:=o.manifest_length; expected_digest:=o.manifest_digest; bit_no:=13;
+  elsif p_index>=0 and p_index<jsonb_array_length(o.parts) then
+    expected_length:=(o.parts->p_index->>'length')::integer;
+    expected_digest:=o.parts->p_index->>'sha256'; bit_no:=p_index;
+  else raise exception 'invalid index';
+  end if;
+  if p_length is distinct from expected_length or p_digest is distinct from expected_digest then
+    raise exception 'receipt mismatch';
+  end if;
+  update nj_cloud_private.object_reservation set readback_mask=readback_mask | (1 << bit_no)
+    where vault_id=p_vault and epoch=p_epoch and object_id=p_object;
 end $$;
-revoke all on function public.nj_cloud_mark_verified(text,text,integer,text,text) from public,anon,authenticated;
-grant execute on function public.nj_cloud_mark_verified(text,text,integer,text,text) to service_role;
+revoke all on function public.nj_cloud_readback(text,text,integer,text,integer,integer,text) from public,anon,authenticated;
+grant execute on function public.nj_cloud_readback(text,text,integer,text,integer,integer,text) to service_role;
+
+create function public.nj_cloud_finalize(p_uid text,p_vault text,p_epoch integer,p_object text,p_manifest_digest text)
+returns jsonb language plpgsql security invoker set search_path='' as $$
+declare v public.nj_cloud_vault%rowtype; o nj_cloud_private.object_reservation%rowtype; mask integer;
+begin
+  select * into v from public.nj_cloud_vault where vault_id=p_vault for update;
+  if not found or v.owner_uid is distinct from p_uid or not v.active or v.epoch is distinct from p_epoch
+    or not exists(select 1 from nj_cloud_private.enrollment where uid=p_uid and enabled) then
+    raise exception 'cloud unavailable' using errcode='42501';
+  end if;
+  select * into o from nj_cloud_private.object_reservation where vault_id=p_vault and epoch=p_epoch and object_id=p_object;
+  if not found or o.manifest_digest is distinct from p_manifest_digest then raise exception 'reservation mismatch'; end if;
+  mask := (1 << 13) | ((1 << jsonb_array_length(o.parts))-1);
+  if o.readback_mask<>mask then return jsonb_build_object('status','incomplete'); end if;
+  update nj_cloud_private.object_reservation set verified=true
+    where vault_id=p_vault and epoch=p_epoch and object_id=p_object;
+  return jsonb_build_object('status','verified');
+end $$;
+revoke all on function public.nj_cloud_finalize(text,text,integer,text,text) from public,anon,authenticated;
+grant execute on function public.nj_cloud_finalize(text,text,integer,text,text) to service_role;
 
 -- Gateway validates exact canonical Dart wire header + digest before call.
 -- Database enforces ownership, namespace, exact duplicate replay, verified
@@ -279,5 +314,73 @@ begin
 end $$;
 revoke all on function public.nj_cloud_lookup(text,text,integer,text,text,text) from public,anon,authenticated;
 grant execute on function public.nj_cloud_lookup(text,text,integer,text,text,text) to service_role;
+
+
+-- Private fixed-window counters: one bounded row per enrolled UID.
+-- Conservative charging: each upload attempt costs one maximum part
+-- against monthly readback allowance, whether successful or not.
+create table nj_cloud_private.request_budget (
+  uid text primary key references nj_cloud_private.enrollment(uid),
+  minute_window bigint not null,
+  minute_count integer not null check(minute_count between 0 and 60),
+  month_window date not null,
+  month_count integer not null check(month_count between 0 and 4000),
+  month_uploads integer not null check(month_uploads between 0 and 128)
+);
+alter table nj_cloud_private.request_budget enable row level security;
+revoke all on nj_cloud_private.request_budget from public,anon,authenticated;
+grant select,insert,update on nj_cloud_private.request_budget to service_role;
+
+create function public.nj_cloud_authorize(p_uid text,p_vault text,p_epoch integer)
+returns boolean language sql stable security invoker set search_path='' as $$
+ select exists(select 1 from public.nj_cloud_vault v
+   join nj_cloud_private.enrollment e on e.uid=v.owner_uid
+   where v.vault_id=p_vault and v.owner_uid=p_uid and v.epoch=p_epoch and v.active and e.enabled)
+$$;
+revoke all on function public.nj_cloud_authorize(text,text,integer) from public,anon,authenticated;
+grant execute on function public.nj_cloud_authorize(text,text,integer) to service_role;
+
+create function public.nj_cloud_consume_rate(p_uid text,p_action text)
+returns boolean language plpgsql security invoker set search_path='' as $$
+declare m bigint; mo date; b nj_cloud_private.request_budget%rowtype; uploads integer;
+begin
+  if p_action is null or p_action not in ('reserve','upload','finalize','commit','lookup') then return false; end if;
+  -- Lock enrollment row to serialize initial insert and updates across workers.
+  perform 1 from nj_cloud_private.enrollment where uid=p_uid and enabled for update;
+  if not found then return false; end if;
+  m:=floor(extract(epoch from clock_timestamp())/60)::bigint;
+  mo:=date_trunc('month',clock_timestamp() at time zone 'UTC')::date;
+  insert into nj_cloud_private.request_budget(uid,minute_window,minute_count,month_window,month_count,month_uploads)
+    values(p_uid,m,0,mo,0,0) on conflict(uid) do nothing;
+  select * into b from nj_cloud_private.request_budget where uid=p_uid for update;
+  -- Clock moving backwards must not create new allowance.
+  if m<b.minute_window or mo<b.month_window then return false; end if;
+  if m>b.minute_window then b.minute_count:=0; end if;
+  if mo>b.month_window then b.month_count:=0; b.month_uploads:=0; end if;
+  uploads:=case when p_action='upload' then 1 else 0 end;
+  if b.minute_count>=60 or b.month_count>=4000 or b.month_uploads+uploads>128 then return false; end if;
+  update nj_cloud_private.request_budget set minute_window=m,minute_count=b.minute_count+1,
+    month_window=mo,month_count=b.month_count+1,month_uploads=b.month_uploads+uploads where uid=p_uid;
+  return true;
+end $$;
+revoke all on function public.nj_cloud_consume_rate(text,text) from public,anon,authenticated;
+grant execute on function public.nj_cloud_consume_rate(text,text) to service_role;
+
+create function public.nj_cloud_get_reservation(p_uid text,p_vault text,p_epoch integer,p_object text)
+returns jsonb language plpgsql security invoker set search_path='' as $$
+declare v public.nj_cloud_vault%rowtype; o nj_cloud_private.object_reservation%rowtype;
+begin
+  select * into v from public.nj_cloud_vault where vault_id=p_vault for update;
+  if not found or v.owner_uid is distinct from p_uid or not v.active or v.epoch is distinct from p_epoch
+    or not exists(select 1 from nj_cloud_private.enrollment where uid=p_uid and enabled) then
+    raise exception 'cloud unavailable' using errcode='42501';
+  end if;
+  select * into o from nj_cloud_private.object_reservation where vault_id=p_vault and epoch=p_epoch and object_id=p_object;
+  if not found then raise exception 'reservation missing'; end if;
+  return jsonb_build_object('vault',o.vault_id,'epoch',o.epoch,'object',o.object_id,
+    'manifestLength',o.manifest_length,'manifestDigest',o.manifest_digest,'parts',o.parts);
+end $$;
+revoke all on function public.nj_cloud_get_reservation(text,text,integer,text) from public,anon,authenticated;
+grant execute on function public.nj_cloud_get_reservation(text,text,integer,text) to service_role;
 
 commit;
