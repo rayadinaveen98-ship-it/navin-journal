@@ -12,8 +12,9 @@ class CloudVaultPreparation {
     'CREATE TABLE cloud_entry_map (target_id TEXT PRIMARY KEY NOT NULL CHECK(length(target_id)=32), entry_id TEXT NOT NULL UNIQUE REFERENCES entries(id) ON DELETE RESTRICT, local_version INTEGER NOT NULL CHECK(local_version>=1), remote_revision INTEGER NOT NULL CHECK(remote_revision>=0)) STRICT',
     'CREATE TABLE cloud_inbox_receipt (sequence INTEGER PRIMARY KEY CHECK(sequence BETWEEN 1 AND 4096), head INTEGER NOT NULL CHECK(head BETWEEN sequence AND 4096), operation_id TEXT NOT NULL UNIQUE, digest TEXT NOT NULL, target_id TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision>=1), wire TEXT NOT NULL) STRICT',
     'CREATE TABLE cloud_inbox_blocked (singleton INTEGER PRIMARY KEY CHECK(singleton=1), sequence INTEGER NOT NULL, head INTEGER NOT NULL, operation_id TEXT NOT NULL, digest TEXT NOT NULL, wire TEXT NOT NULL) STRICT',
+    'CREATE TABLE cloud_local_capture (operation_id TEXT PRIMARY KEY NOT NULL, target_id TEXT NOT NULL UNIQUE REFERENCES cloud_entry_map(target_id) ON DELETE RESTRICT, local_version INTEGER NOT NULL CHECK(local_version>=2), base_revision INTEGER NOT NULL CHECK(base_revision BETWEEN 0 AND 2147483646), digest TEXT NOT NULL, wire TEXT NOT NULL) STRICT',
   ];
-  static const _names=['cloud_identity','cloud_checkpoint','cloud_entry_map','cloud_inbox_receipt','cloud_inbox_blocked'];
+  static const _names=['cloud_identity','cloud_checkpoint','cloud_entry_map','cloud_inbox_receipt','cloud_inbox_blocked','cloud_local_capture'];
   static bool _id(String value)=>value.length==32&&RegExp(r'^[a-f0-9]{32}$').hasMatch(value);
   static void _freezeOne(Database db,String table,String op){
     db.execute('CREATE TRIGGER cloud_freeze_'+table+'_'+op.toLowerCase()+
@@ -77,6 +78,20 @@ class CloudVaultPreparation {
       (blocked.single['head'] as int)<max(head,cursor+1)||(blocked.single['head'] as int)>4096||
       (blocked.single['bytes'] as int)>CloudOperationCodec.maxWireBytes))){
       throw const JournalUnavailable();
+    }
+    final captures=db.select('SELECT COUNT(*) AS n,COALESCE(SUM(length(CAST(wire AS BLOB))),0) AS bytes FROM cloud_local_capture').single;
+    if((captures['n'] as int)>ProductSnapshotCodec.maxEntries||
+      (captures['bytes'] as int)>16*1024*1024)throw const JournalUnavailable();
+    final pending=db.select('SELECT operation_id,target_id,local_version,base_revision,digest,length(CAST(wire AS BLOB)) AS bytes FROM cloud_local_capture');
+    for(final row in pending){
+      final map=db.select('SELECT local_version,remote_revision FROM cloud_entry_map WHERE target_id=?',[row['target_id']]);
+      if(!_id(row['operation_id'] as String)||!cloudDigestValid(row['digest'] as String)||
+        (row['bytes'] as int)<1||(row['bytes'] as int)>CloudOperationCodec.maxWireBytes||
+        map.length!=1||map.single['local_version']!=row['local_version']||
+        map.single['remote_revision']!=row['base_revision']||
+        db.select('SELECT sequence FROM cloud_inbox_receipt WHERE operation_id=?',[row['operation_id']]).isNotEmpty){
+        throw const JournalUnavailable();
+      }
     }
     final count=db.select('SELECT COUNT(*) AS n FROM cloud_entry_map').single['n'] as int;
     if(count<1||count>ProductSnapshotCodec.maxEntries)throw const JournalUnavailable();

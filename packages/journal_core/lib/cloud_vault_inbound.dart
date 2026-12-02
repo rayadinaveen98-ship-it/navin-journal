@@ -1,8 +1,9 @@
 part of 'journal_vault.dart';
 
 /// R07-D3b2 isolated rich-edit receiver. The entire schema-5 fixture is
-/// frozen outside this transaction; no live drafts, outbox, or other
-/// writers may coexist. No creation, move, deletion, media or echo support.
+/// frozen outside reviewed fixture transactions. Pending local captures
+/// block incoming writes to that target; exact own-echo support is pending.
+/// No live drafts, creation, move, deletion or media support.
 class CloudVaultInboundFixture implements CloudInboundStore {
   CloudVaultInboundFixture({required this.path,required this.key,required this.media,
     required this.namespace,this.injectFailure});
@@ -127,6 +128,10 @@ class CloudVaultInboundFixture implements CloudInboundStore {
         if(!_same(expected,current)||db.select('SELECT sequence FROM cloud_inbox_receipt WHERE operation_id=?',[h.operationId]).isNotEmpty){
           throw const CloudInboundRejected();
         }
+        // Do not latch a conflict before exact own-echo handling exists.
+        // A pending local operation must be reconciled by the next stage.
+        if(db.select('SELECT operation_id FROM cloud_local_capture WHERE target_id=? OR operation_id=?',
+          [h.targetId,h.operationId]).isNotEmpty)throw const CloudInboundRejected();
         final blocked=db.select('SELECT * FROM cloud_inbox_blocked');
         if(blocked.isNotEmpty){
           final previous=blocked.single;
