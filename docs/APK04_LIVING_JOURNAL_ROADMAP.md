@@ -1,6 +1,6 @@
 # APK 04 — The Living Journal Edition
 
-Status: R01 approved direction and baseline recorded. R02–R10 pending. No implementation or testing implied by this brief.
+Status: R01 approved direction and baseline recorded. R02 detailed creative system proposed for founder review; R03–R10 pending. No implementation or testing implied by this brief.
 
 ## Product promise
 Your life, quietly unfolding. A personal journal that feels owned, not administered. Improve the existing experience, with a consistent editorial and tactile design. Preserve successful writing, saving, journal management and onboarding behavior. No unrelated AI companion, gamification, social or monetization expansion.
@@ -31,3 +31,5 @@ Proposed Google architecture: device-local encrypted storage remains authoritati
 
 ## Work rules
 Source stage first; one consolidated QA run once founder approves build, with targeted failure investigation. No claims of test success, actual screenshots or release without evidence. New feature branch only. Existing APK03 acceptance blockers remain open, including safe upgrade, private-data clearance and physical testing. Scope changes require approval. Keep exact source and decisions auditable.
+
+R02: see [Living Journal creative system](APK04_R02_CREATIVE_SYSTEM.md). Detailed design and implementation contract staged for review, no application code changes.
