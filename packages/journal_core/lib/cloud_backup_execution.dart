@@ -153,4 +153,42 @@ class CloudBackupExecution {
     }catch(_){return BackupExecutionResult.uncertain;}
     finally{root.fillRange(0,root.length,0);_busy=false;}
   }
+  /// Explicit cleanup of ONLY the exact last verified encrypted local pair.
+  /// Never delete a pending, untracked, partial, externally selected or
+  /// remote archive. A fresh authenticated remote receipt is mandatory.
+  /// A crash between unlink operations leaves a blocked partial spool;
+  /// reconciliation of that case remains a reliability gate.
+  Future<bool> cleanupVerifiedSpool({required Uint8List recoverySecret})async{
+    if(_busy||_closed||recoverySecret.length!=32)return false;
+    _busy=true;
+    final root=Uint8List.fromList(recoverySecret);
+    try{
+      final s=schedule.state,permission=host.authorize();
+      if(s.pending||s.lastPoint==null||permission==null||!await _allowed(permission))return false;
+      if(await FileSystemEntity.type(spoolRoot.path,followLinks:false)!=FileSystemEntityType.directory)return false;
+      final spool=Directory(spoolRoot.path+'/'+s.lastPoint!);
+      if(await FileSystemEntity.type(spool.path,followLinks:false)!=FileSystemEntityType.directory)return false;
+      final all=await spoolRoot.list(followLinks:false).toList();
+      if(all.length!=1||all.single.path!=spool.path)return false;
+      final files=await spool.list(followLinks:false).toList();
+      if(files.length!=2)return false;
+      for(final name in ['journal.njr','cloud-ledger.enc']){
+        if(await FileSystemEntity.type(spool.path+'/'+name,followLinks:false)!=FileSystemEntityType.file)return false;
+      }
+      final point=await CloudBackupPublisher.describe(spool:spool,scope:schedule.scope,
+        pointId:s.lastPoint!,recoverySecret:root);
+      if(!schedule.matchesLastVerified(point))return false;
+      final guarded=_FencedPort(port,()=>_allowed(permission));
+      final receipt=await guarded.lookup(point);
+      if(!receipt.matches(point)||receipt.state!=BackupRemoteState.verified||
+        !await guarded.isCurrent()||!schedule.matchesLastVerified(point))return false;
+      // Exclusive spool lease is required by the caller. No recursive delete.
+      await File(spool.path+'/journal.njr').delete();
+      await File(spool.path+'/cloud-ledger.enc').delete();
+      await spool.delete();
+      return await FileSystemEntity.type(spool.path,followLinks:false)==FileSystemEntityType.notFound;
+    }catch(_){return false;}
+    finally{root.fillRange(0,root.length,0);_busy=false;}
+  }
+
 }

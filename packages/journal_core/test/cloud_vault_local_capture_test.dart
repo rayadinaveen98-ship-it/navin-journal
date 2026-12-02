@@ -527,6 +527,9 @@ void main(){
       expect((await spoolRoot.list().toList()),hasLength(1));
       expect(await execution().step(recoverySecret:secret,manual:true),BackupExecutionResult.uncertain);
       expect(exchange.finalizations,1);
+      expect(await execution().cleanupVerifiedSpool(recoverySecret:secret),true);
+      expect(await spoolRoot.list().isEmpty,true);
+      expect(schedule.state.lastVerifiedAt,now);
     }finally{schedule.close();host.close();client.close();dek.fillRange(0,dek.length,0);}
   });
 

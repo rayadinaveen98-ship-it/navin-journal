@@ -19,13 +19,13 @@ class BackupScheduleRejected implements Exception {
 }
 class BackupScheduleState {
   const BackupScheduleState._({this.frequency=BackupFrequency.off,this.wifiOnly=true,
-    this.configuredAt=0,this.observedAt=0,this.lastSuccess,this.lastPoint,
+    this.configuredAt=0,this.observedAt=0,this.lastSuccess,this.lastPoint,this.lastDigest,this.lastBytes,
     this.pendingPoint,this.pendingDigest,this.pendingBytes,this.startedAt});
   final BackupFrequency frequency;
   final bool wifiOnly;
   final int configuredAt,observedAt;
-  final int? lastSuccess,pendingBytes,startedAt;
-  final String? lastPoint,pendingPoint,pendingDigest;
+  final int? lastSuccess,lastBytes,pendingBytes,startedAt;
+  final String? lastPoint,lastDigest,pendingPoint,pendingDigest;
   bool get pending=>pendingPoint!=null;
   DateTime? get lastVerifiedAt=>lastSuccess==null?null:DateTime.fromMillisecondsSinceEpoch(lastSuccess!,isUtc:true);
   DateTime? get nextDueAt{
@@ -95,7 +95,7 @@ class BackupScheduleStore {
       final frequency=BackupFrequency.values.byName(data['frequency'] as String);
       return BackupScheduleState._(frequency:frequency,wifiOnly:data['wifiOnly'] as bool,
         configuredAt:frequency==s.frequency?s.configuredAt:time,observedAt:time,
-        lastSuccess:s.lastSuccess,lastPoint:s.lastPoint);
+        lastSuccess:s.lastSuccess,lastPoint:s.lastPoint,lastDigest:s.lastDigest,lastBytes:s.lastBytes);
     }
     if(kind=='begin'){
       if(s.pending||data.length!=3||!_id(data['point'])||!_digest(data['digest'])||
@@ -104,7 +104,7 @@ class BackupScheduleStore {
         throw const BackupScheduleRejected();
       }
       return BackupScheduleState._(frequency:s.frequency,wifiOnly:s.wifiOnly,configuredAt:s.configuredAt,
-        observedAt:time,lastSuccess:s.lastSuccess,lastPoint:s.lastPoint,pendingPoint:data['point'] as String,
+        observedAt:time,lastSuccess:s.lastSuccess,lastPoint:s.lastPoint,lastDigest:s.lastDigest,lastBytes:s.lastBytes,pendingPoint:data['point'] as String,
         pendingDigest:data['digest'] as String,pendingBytes:data['bytes'] as int,startedAt:time);
     }
     // An authoritative exact receipt is required to clear an in-flight
@@ -113,7 +113,7 @@ class BackupScheduleStore {
       if(!s.pending||data.length!=3||data['point']!=s.pendingPoint||
         data['digest']!=s.pendingDigest||data['bytes']!=s.pendingBytes)throw const BackupScheduleRejected();
       return BackupScheduleState._(frequency:s.frequency,wifiOnly:s.wifiOnly,configuredAt:s.configuredAt,
-        observedAt:time,lastSuccess:time,lastPoint:s.pendingPoint);
+        observedAt:time,lastSuccess:time,lastPoint:s.pendingPoint,lastDigest:s.pendingDigest,lastBytes:s.pendingBytes);
     }
     throw const BackupScheduleRejected();
   }
@@ -175,6 +175,10 @@ class BackupScheduleStore {
   bool matchesPending(BackupPoint point){
     _check();return _matchesScope(point.scope)&&_state.pendingPoint==point.id&&
       _state.pendingDigest==point.digest&&_state.pendingBytes==point.bytes;
+  }
+  bool matchesLastVerified(BackupPoint point){
+    _check();return !_state.pending&&_matchesScope(point.scope)&&_state.lastPoint==point.id&&
+      _state.lastDigest==point.digest&&_state.lastBytes==point.bytes;
   }
   Future<void> confirm({required BackupPoint point,required BackupRemoteReceipt receipt,
     required DateTime now,void Function(String)? fault})async{

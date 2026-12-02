@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 import '../design/journal_components.dart';
 import '../design/journal_theme.dart';
 import 'backup_service.dart';
+import 'cloud_backup_panel.dart';
 
 class BackupScreen extends StatefulWidget {
-  const BackupScreen({super.key, required this.service});
+  const BackupScreen({super.key, required this.service, this.cloud});
+  final CloudBackupSettingsPort? cloud;
   final JournalBackupService service;
   @override State<BackupScreen> createState() => _BackupScreenState();
 }
@@ -69,6 +71,12 @@ class _BackupScreenState extends State<BackupScreen> {
         const Text('QA only. Recovery into an active journal is not available yet. Do not rely on this build for private diaries.'),
         const SizedBox(height: 24),
         if (_key == null) ...[
+          CloudBackupPanel(port: widget.cloud, enabled: !_busy),
+          const SizedBox(height: 28),
+          Text('Manual archive', style: Theme.of(context).textTheme.titleLarge),
+          const SizedBox(height: 8),
+          const Text('Independent encrypted file. No cloud account required.'),
+          const SizedBox(height: 16),
           JournalAction(label: 'Create encrypted archive', onPressed: _busy ? null : _export),
           const SizedBox(height: 12),
           JournalAction(label: 'Verify an existing archive', secondary: true, onPressed: _busy ? null : _verify),
