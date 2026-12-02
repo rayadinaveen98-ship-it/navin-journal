@@ -21,6 +21,7 @@ mkdir -p "$NATIVE/com/navinjournal/navin_journal_consumer" "$NATIVE/com/navinjou
 cp "$ROOT/consumer_app/native/MainActivity.kt" "$NATIVE/com/navinjournal/navin_journal_consumer/"
 if [[ "${NAVIN_AUTH_QA:-0}" == "1" ]]; then
   cp "$ROOT/consumer_app/native/auth/GoogleAccountBridge.kt" "$NATIVE/com/navinjournal/navin_journal_consumer/"
+  cp "$ROOT/consumer_app/native/auth/CloudHttpsBridge.kt" "$NATIVE/com/navinjournal/navin_journal_consumer/"
 else
   cp "$ROOT/consumer_app/native/auth/GoogleAccountBridgeDisabled.kt" "$NATIVE/com/navinjournal/navin_journal_consumer/GoogleAccountBridge.kt"
 fi

@@ -30,6 +30,7 @@ class GoogleAccountBridge(private val activity: Activity, messenger: BinaryMesse
     private var pending: MethodChannel.Result? = null
     private var cancellation: CancellationSignal? = null
     private var closed = false
+    private var cloudBridge: CloudHttpsBridge? = null
     private fun configured(name: String): String {
         val id = activity.resources.getIdentifier(name, "string", activity.packageName)
         require(id != 0)
@@ -115,6 +116,7 @@ class GoogleAccountBridge(private val activity: Activity, messenger: BinaryMesse
                             })
                     }
                     "signOut" -> {
+                        cloudBridge?.close(); cloudBridge = null
                         service.signOut()
                         manager.clearCredentialStateAsync(ClearCredentialStateRequest(), null, main,
                             object : CredentialManagerCallback<Void?, ClearCredentialException> {
@@ -132,8 +134,22 @@ class GoogleAccountBridge(private val activity: Activity, messenger: BinaryMesse
             } catch (_: Exception) { finish(reply, error = "ACCOUNT_UNAVAILABLE") }
         }
     }
+    // Only a future trusted native host may invoke this. There is no Dart
+    // method for creating a lease or choosing an endpoint. The host must
+    // verify durable account binding, explicit consent and vault unlock.
+    internal fun attachCloudQa(messenger: BinaryMessenger, origin: String,
+        lease: CloudNativeLease, gate: () -> Boolean): CloudHttpsBridge {
+        require(!closed && pending == null && available() && cloudBridge == null)
+        require(lease.project == configured("nj_firebase_project"))
+        return CloudHttpsBridge(activity, messenger, firebase(), origin, lease, gate)
+            .also { cloudBridge = it }
+    }
+    internal fun detachCloudQa() {
+        cloudBridge?.close(); cloudBridge = null
+    }
     fun close() {
         closed = true
+        detachCloudQa()
         cancellation?.cancel()
         pending?.error("ACCOUNT_UNAVAILABLE", "Activity closed during account operation", null)
         pending = null; cancellation = null
