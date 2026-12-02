@@ -12,7 +12,10 @@ Deno.test("fresh auth required; exact retirement lookup reconciles lost acknowle
       async retirementBegin(){calls++;fenced=true;throw Error("unknown");}});
   const input={vault,epoch:1,request,intent:"cloud-data",disposition:"preserve-local",confirm:true};
   let rejected=false;try{await gateway.request("Bearer fixture",input);}catch{rejected=true;}
-  if(!rejected||calls!==0)throw Error("stale authentication accepted");
+  // Read through a function so TypeScript does not narrow the mutable
+  // counter across the awaited callback invocation below.
+  const callCount=()=>calls;
+  if(!rejected||callCount()!==0)throw Error("stale authentication accepted");
   recent=true;
-  if((await gateway.request("Bearer fixture",input)).status!=="fenced"||calls!==1)throw Error("reconciliation failed");
+  if((await gateway.request("Bearer fixture",input)).status!=="fenced"||callCount()!==1)throw Error("reconciliation failed");
 });
