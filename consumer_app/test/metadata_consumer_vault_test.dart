@@ -134,6 +134,27 @@ void main(){
     expect(await File(active.path+'/ready-v3').readAsString(),'3');
     expect(await reservation.exists(),isTrue);
   });
+  test('poisoned worker is replaced on explicit inspect, not reset',()async{
+    await vault!.createFirstJournal(request);
+    final old=vault!.worker;
+    await expectLater(old.entry('missing'),throwsA(anything));
+    expect(old.requiresReopen,true);
+    expect(await vault!.inspect(),VaultPresence.ready);
+    expect(identical(vault!.worker,old),false);
+    expect(vault!.worker.requiresReopen,false);
+    expect((await vault!.worker.catalog())['journals'][0]['name'],request.journalName);
+    expect(protector.aliases,hasLength(1));
+  });
+  test('unconfirmed key retirement leaves erase marker and blocks new setup',()async{
+    await vault!.createFirstJournal(request);
+    await expectLater(vault!.eraseLocalVault((aliases)async=>false),throwsStateError);
+    final marker=File(root.path+'/consumer-metadata-erase-v3');
+    expect(await marker.readAsString(),'approved-local-erase-v3');
+    expect(await vault!.inspect(),VaultPresence.recoveryPending);
+    await expectLater(vault!.createFirstJournal(request),throwsStateError);
+    expect(protector.aliases,hasLength(1));
+    expect(await Directory(root.path+'/consumer-vault-v1').exists(),true);
+  });
   test('second adapter cannot acquire same root',() async{
     expect(await vault!.inspect(),VaultPresence.absent);
     final second=make();

@@ -43,11 +43,14 @@ class EditorSaveCheckpoint {
   }
   static final _aad=utf8.encode('NJR-EDITOR-SAVE-1');
   Future<Map<String,Object?>?> read()async{
-    if(await _type(_stage)!=FileSystemEntityType.notFound)throw const JournalUnavailable();
-    final kind=await _type(_file);
-    if(kind==FileSystemEntityType.notFound)return null;
-    if(kind!=FileSystemEntityType.file||await _file.length()<29||await _file.length()>maxBytes)throw const JournalUnavailable();
-    final wire=await _file.readAsBytes();
+    final stageKind=await _type(_stage),kind=await _type(_file);
+    if(stageKind!=FileSystemEntityType.notFound&&kind!=FileSystemEntityType.notFound)throw const JournalUnavailable();
+    if(stageKind==FileSystemEntityType.notFound&&kind==FileSystemEntityType.notFound)return null;
+    return _readFile(stageKind==FileSystemEntityType.notFound?_file:_stage);
+  }
+  Future<Map<String,Object?>> _readFile(File file)async{
+    if(await _type(file)!=FileSystemEntityType.file||await file.length()<29||await file.length()>maxBytes)throw const JournalUnavailable();
+    final wire=await file.readAsBytes();
     List<int>? clear;
     try{
       if(wire.length<29||wire.length>maxBytes)throw const JournalUnavailable();
@@ -71,6 +74,15 @@ class EditorSaveCheckpoint {
       await NativeRestorePublisher().publishMediaFile(staging:_stage,destination:_file);
       if(jsonEncode(await read())!=jsonEncode(canonical))throw const JournalUnavailable();
     }finally{clear.fillRange(0,clear.length,0);}
+  }
+  /// Explicit recovery can publish a fully authenticated stage left by
+  /// interrupted rename. A corrupt/partial stage or double record blocks.
+  Future<void> promotePendingStage(Map<String,Object?> expected)async{
+    if(jsonEncode(await read())!=jsonEncode(validate(expected)))throw const JournalUnavailable();
+    if(await _type(_stage)!=FileSystemEntityType.notFound){
+      await NativeRestorePublisher().publishMediaFile(staging:_stage,destination:_file);
+      if(jsonEncode(await read())!=jsonEncode(validate(expected)))throw const JournalUnavailable();
+    }
   }
   /// Only after independently verified exact DB content. No discard action.
   Future<void> clearVerified(Map<String,Object?> expected)async{

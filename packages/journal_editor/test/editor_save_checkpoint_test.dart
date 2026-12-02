@@ -40,6 +40,25 @@ void main(){
     expect((await w.entry(attempt['entryId'] as String))['entry']['body'],attempt['body']);
     expect(await File(root.path+'/'+EditorSaveCheckpoint.filename).exists(),false);
   });
+  test('authenticated interrupted stage can be explicitly recovered',()async{
+    await checkpoint();
+    await File(root.path+'/'+EditorSaveCheckpoint.filename).rename(root.path+'/'+EditorSaveCheckpoint.stageName);
+    final w=await MetadataStorageWorker.open(path,key:key);worker=w;
+    expect(w.recoveryPending,true);
+    expect(await w.pendingEditorSave(),attempt);
+    expect(await w.recoverEditorSave(),true);
+    expect((await w.entry(attempt['entryId'] as String))['entry']['version'],1);
+    expect(await File(root.path+'/'+EditorSaveCheckpoint.stageName).exists(),false);
+    expect(await File(root.path+'/'+EditorSaveCheckpoint.filename).exists(),false);
+  });
+  test('partial stage remains blocked and is never discarded',()async{
+    final stage=File(root.path+'/'+EditorSaveCheckpoint.stageName);
+    await stage.writeAsBytes([1,2,3],flush:true);
+    final w=await MetadataStorageWorker.open(path,key:key);worker=w;
+    expect(w.recoveryPending,true);
+    await expectLater(w.pendingEditorSave(),throwsA(isA<MetadataWorkerUnknownAcknowledgement>()));
+    expect(await stage.readAsBytes(),[1,2,3]);
+  });
   test('already committed save is verified without duplicate version',()async{
     final s=MetadataFixtureStore(path:path,key:key);
     await s.createEntry(entryId:attempt['entryId'] as String,journalId:journal,title:attempt['title'] as String,

@@ -194,7 +194,15 @@ class MetadataConsumerVault implements FirstRunPort {
     if(!await _validLayout(dir))return VaultPresence.inconsistent;
     MetadataStorageWorker? opened;
     try{
-      if(_worker!=null){await _verify(worker);return VaultPresence.ready;}
+      final current=_worker;
+      if(current!=null){
+        if(current.busy)return VaultPresence.recoveryPending;
+        if(!current.requiresReopen){await _verify(current);return VaultPresence.ready;}
+        // Unknown acknowledgement: wait for actual isolate exit, never
+        // issue another mutation to the poisoned connection.
+        await current.close();
+        _worker=null;
+      }
       opened=await _open(dir);
       await _verify(opened);
       _worker=opened;opened=null;
@@ -215,7 +223,9 @@ class MetadataConsumerVault implements FirstRunPort {
     if(!await _absent(_eraseMarker(root).path)||_worker!=null||!await _absent(dir.path)||!await _absent(reservation.path)||
        await _legacyRecoveryPending(root)||await _restorePending(root)||await _mediaRecoveryPending(root))throw StateError('Existing or interrupted vault');
     await reservation.create(exclusive:true);
-    await reservation.writeAsString(mediaQa?'metadata-creation-approved-v4-qa':'metadata-creation-approved-v3',flush:true);
+    final approval=mediaQa?'metadata-creation-approved-v4-qa':'metadata-creation-approved-v3';
+    await reservation.writeAsString(approval,flush:true);
+    await NativeRestorePublisher().syncLocalLifecycleMarker(reservation,approval);
     if(!await _absent(dir.path))throw StateError('Vault already present');
     await dir.create();
     final raw=await _keys(dir).initialize(databasePath:_db(dir));
@@ -251,6 +261,7 @@ class MetadataConsumerVault implements FirstRunPort {
       final marker=mediaQa?_mediaMarker(dir):_marker(dir);
       await marker.create(exclusive:true);
       await marker.writeAsString(mediaQa?'4':'3',flush:true);
+      await NativeRestorePublisher().syncLocalLifecycleMarker(marker,mediaQa?'4':'3');
       if(!await _validLayout(dir))throw StateError('Unexpected vault layout');
       _worker=opened;opened=null;
       // Reservation remains as evidence. Valid active layout takes precedence.
@@ -270,6 +281,7 @@ class MetadataConsumerVault implements FirstRunPort {
       if(!report.writable)throw StateError('No writable journal in archive');
       await reservation.create(exclusive:true);
       await reservation.writeAsString('metadata-restore-approved-v3',flush:true);
+      await NativeRestorePublisher().syncLocalLifecycleMarker(reservation,'metadata-restore-approved-v3');
       await candidate.create();
       final nested=Directory(candidate.path+'/vault');
       final path=_db(candidate,restored:true);
@@ -467,6 +479,7 @@ class MetadataConsumerVault implements FirstRunPort {
     }
     await marker.create(exclusive:true);
     await marker.writeAsString('approved-local-erase-v3',flush:true);
+    await NativeRestorePublisher().syncLocalLifecycleMarker(marker,'approved-local-erase-v3');
     await current.close();
     _worker=null;
     if(!await retire(aliases))throw StateError('Key retirement not confirmed');
@@ -477,8 +490,7 @@ class MetadataConsumerVault implements FirstRunPort {
     if(!await _absent(dir.path)||await _restorePending(root)||!await _absent(_reservation(root).path)){
       throw StateError('Local removal not confirmed');
     }
-    await marker.delete();
-    if(!await _absent(marker.path))throw StateError('Erase completion unconfirmed');
+    await NativeRestorePublisher().finishLocalErase(marker);
   });
 
   Future<void> close() async{

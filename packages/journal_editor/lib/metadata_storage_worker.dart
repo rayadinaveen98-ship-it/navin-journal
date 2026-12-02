@@ -320,7 +320,12 @@ Future<void> _metadataLoop(List<Object?> init) async {
         }else if(action=='editor_recover'){
           if(reader!=null)throw const JournalUnavailable();
           final pending=await saveCheckpoint.read();
-          result=pending==null?true:await _reconcileEditorSave(store,saveCheckpoint,pending)!=null;
+          if(pending==null){result=true;}
+          else if(await _editorState(store,pending)==null){result=false;}
+          else{
+            await saveCheckpoint.promotePendingStage(pending);
+            result=await _reconcileEditorSave(store,saveCheckpoint,pending)!=null;
+          }
         }else if(action=='editor_save'){
           if(reader!=null||await saveCheckpoint.pending())throw const JournalUnavailable();
           final frozen=EditorSaveCheckpoint.validate(data);

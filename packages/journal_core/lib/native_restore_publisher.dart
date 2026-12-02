@@ -466,6 +466,54 @@ class NativeRestorePublisher {
     _sync(parent,directory:true);
   }
 
+  /// Exact app-private local lifecycle markers. The host owns the
+  /// exclusive root lease. Persist directory entries before irreversible
+  /// actions, not just the bytes inside a marker.
+  Future<void> syncLocalLifecycleMarker(File marker,String expected)async{
+    final name=marker.uri.pathSegments.last,dir=marker.parent.absolute;
+    const values={
+      'consumer-metadata-creation-v3':{'metadata-creation-approved-v3','metadata-creation-approved-v4-qa'},
+      'consumer-metadata-restore-reservation-v3':{'metadata-restore-approved-v3'},
+      'consumer-metadata-erase-v3':{'approved-local-erase-v3'},
+      'ready-v3':{'3'},'ready-v4':{'4'},
+    };
+    if(!(values[name]?.contains(expected)??false)||
+      await FileSystemEntity.type(dir.path,followLinks:false)!=FileSystemEntityType.directory||
+      await FileSystemEntity.type(marker.path,followLinks:false)!=FileSystemEntityType.file||
+      await marker.length()!=expected.length||await marker.readAsString()!=expected){
+      throw const NativeRestorePublicationUnavailable();
+    }
+    if(name=='ready-v3'||name=='ready-v4'){
+      if(dir.uri.pathSegments.where((p)=>p.isNotEmpty).last!='consumer-vault-v1'||
+        await FileSystemEntity.type(dir.parent.path,followLinks:false)!=FileSystemEntityType.directory||
+        await FileSystemEntity.type(dir.path+'/envelope.json',followLinks:false)!=FileSystemEntityType.file){
+        throw const NativeRestorePublicationUnavailable();
+      }
+      _sync(dir.path+'/envelope.json');
+    }
+    _sync(marker.path);_sync(dir.path,directory:true);
+    if(name=='ready-v3'||name=='ready-v4')_sync(dir.parent.path,directory:true);
+  }
+
+  /// Verify durable absence of the erased private vault and reservations
+  /// before dropping the blocking erase marker. No provider file access.
+  Future<void> finishLocalErase(File marker)async{
+    final root=marker.parent.absolute;
+    if(marker.uri.pathSegments.last!='consumer-metadata-erase-v3')throw const NativeRestorePublicationUnavailable();
+    await syncLocalLifecycleMarker(marker,'approved-local-erase-v3');
+    for(final name in ['consumer-vault-v1','consumer-metadata-creation-v3',
+      'consumer-metadata-restore-reservation-v3','consumer-metadata-restore-candidate-v3']){
+      if(await FileSystemEntity.type(root.path+'/'+name,followLinks:false)!=FileSystemEntityType.notFound){
+        throw const NativeRestorePublicationUnavailable();
+      }
+    }
+    _sync(root.path,directory:true);
+    await marker.delete();_sync(root.path,directory:true);
+    if(await FileSystemEntity.type(marker.path,followLinks:false)!=FileSystemEntityType.notFound){
+      throw const NativeRestorePublicationUnavailable();
+    }
+  }
+
   /// Remove only the fixed editor checkpoint after caller's independent
   /// content verification under the exclusive vault lease.
   Future<void> removeVerifiedEditorCheckpoint(File file)async{

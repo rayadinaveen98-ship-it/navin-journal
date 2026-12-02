@@ -29,37 +29,61 @@ class StartupPrivacy extends ChangeNotifier {
   bool? enabled;
   bool allowed=false,busy=false;
   String? notice;
+  int _generation=0;
+  bool _disposed=false;
+  bool _current(int generation)=>!_disposed&&generation==_generation;
+  void _notify(){if(!_disposed)notifyListeners();}
   Future<void> load() async {
-    if(busy)return;
-    busy=true;allowed=false;notice=null;notifyListeners();
-    try{enabled=await port.read();allowed=enabled==false;}
-    catch(_){enabled=null;notice='Could not read lock settings. Access stays blocked.';}
-    finally{busy=false;notifyListeners();}
+    if(busy||_disposed)return;
+    final generation=++_generation;
+    busy=true;allowed=false;notice=null;_notify();
+    try{
+      final saved=await port.read();
+      if(_current(generation)){enabled=saved;allowed=!saved;}
+    }catch(_){if(_current(generation)){enabled=null;notice='Could not read lock settings. Access stays blocked.';}}
+    finally{busy=false;_notify();}
   }
   Future<bool> unlock() async {
-    if(busy||enabled!=true)return false;
-    busy=true;notice=null;notifyListeners();
-    try{allowed=await port.authenticate('unlock');return allowed;}
-    catch(_){notice='Device authentication unavailable. Check your device screen lock.';return false;}
-    finally{busy=false;notifyListeners();}
+    if(busy||enabled!=true||_disposed)return false;
+    final generation=++_generation;
+    busy=true;allowed=false;notice=null;_notify();
+    try{
+      final approved=await port.authenticate('unlock');
+      if(!_current(generation))return false;
+      allowed=approved;return allowed;
+    }catch(_){if(_current(generation))notice='Device authentication unavailable. Check your device screen lock.';return false;}
+    finally{busy=false;_notify();}
   }
   Future<bool> change(bool value) async {
-    if(busy||!allowed||enabled==null)return false;
-    busy=true;notice=null;notifyListeners();
+    if(busy||!allowed||enabled==null||_disposed)return false;
+    final generation=++_generation;
+    busy=true;notice=null;_notify();
     try{
-      if(!await port.authenticate(value?'enable':'disable'))return false;
+      final approved=await port.authenticate(value?'enable':'disable');
+      if(!_current(generation)){
+        // Native setting may already have changed. Require fresh read.
+        if(!_disposed){enabled=null;allowed=false;}
+        return false;
+      }
+      if(!approved)return false;
       final confirmed=await port.read();
+      if(!_current(generation)){
+        if(!_disposed){enabled=null;allowed=false;}
+        return false;
+      }
       if(confirmed!=value)throw StateError('Lock setting not confirmed');
-      enabled=confirmed;
-      return true;
+      enabled=confirmed;return true;
     }catch(_){
-      // Unknown persistence outcome: do not guess the saved access policy.
-      enabled=null;allowed=false;
-      notice='Lock change not confirmed. Check the saved setting before continuing.';return false;
-    }
-    finally{busy=false;notifyListeners();}
+      if(!_disposed){enabled=null;allowed=false;notice='Lock change not confirmed. Check the saved setting before continuing.';}
+      return false;
+    }finally{busy=false;_notify();}
   }
-  void lock(){if(enabled==true){allowed=false;notifyListeners();}}
+  void lock(){
+    if(_disposed||enabled==false)return;
+    _generation++;allowed=false;_notify();
+  }
+  @override void dispose(){_disposed=true;_generation++;allowed=false;super.dispose();}
+
 }
 class MetadataLockedScreen extends StatelessWidget {
   const MetadataLockedScreen({super.key,required this.privacy});
