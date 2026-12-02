@@ -51,3 +51,5 @@ R05-B (2026-12-02): isolated HKDF key separation, HMAC-authenticated file manife
 R05-C1 (2026-12-02): schema4 disposable migration and manifest catalog CAS staged; independently verifies original media plaintext digest, retains legacy rows on precommit failure, blocks old readers, preserves uncertain encrypted files. Four tests authored, not run. R05-C2 must integrate schema4 metadata transactions/worker, deletion/reconciliation and backup guard before activation. No live migration/QA; app still 2 MiB.
 
 R05-C2 (2026-12-02): schema4 fixture worker, text CAS, manifest projection, transactional retirement/no-reuse tombstones and legacy API guards staged. Three tests authored, not run. Physical cleanup, active migration/host wiring, streaming import/playback and V5 recovery pending. Next R05-D. App still 2 MiB; no CI or live migration.
+
+R05-D1 (2026-12-02): Android SAF bounded session bridge and Dart stream port staged; four mock tests authored, not run. Known-size-only, 50 MiB cap/256 KiB pull, image bounds preflight, exact EOF and close. No active UI or worker connection, no playback update; next D2. Existing 2 MiB path unchanged. No CI.

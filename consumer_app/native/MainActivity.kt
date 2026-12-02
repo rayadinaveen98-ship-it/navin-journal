@@ -5,6 +5,9 @@ import android.app.KeyguardManager
 import java.security.KeyStore
 import android.content.Intent
 import android.net.Uri
+import android.provider.OpenableColumns
+import java.io.BufferedInputStream
+import java.util.UUID
 import android.graphics.BitmapFactory
 import android.media.MediaDataSource
 import android.media.MediaPlayer
@@ -43,7 +46,7 @@ class MainActivity : FlutterActivity() {
     private var eraseDeadline = 0L
     private fun privacyPrefs() = getSharedPreferences("journal_privacy_v1", MODE_PRIVATE)
     private fun beginCredential(action: String, reply: MethodChannel.Result) {
-        if (pendingPrivacy != null || pendingDocument != null) {
+        if (pendingPrivacy != null || pendingDocument != null || streamActive()) {
             reply.error("BUSY", "Another operation is active", null); return
         }
         eraseAuthorized = false
@@ -92,9 +95,22 @@ class MainActivity : FlutterActivity() {
     private val photoDocument = 8303
     private val audioDocument = 8304
     private val maxMedia = 2 * 1024 * 1024
+    private val streamPhotoDocument = 8306
+    private val streamAudioDocument = 8307
+    private val maxStreamMedia = 50 * 1024 * 1024
+    private val streamChunk = 256 * 1024
+    // Main-thread token and busy flags; input and byte count executor-owned.
+    private var streamToken: String? = null
+    private var streamOpening = false
+    private var streamReading = false
+    private var streamEpoch = 0L
+    private var streamInput: BufferedInputStream? = null
+    private var streamLength = 0L
+    private var streamCount = 0L
+    private fun streamActive() = streamToken != null || streamOpening || streamReading
 
     private fun startDocument(call: MethodCall, result: MethodChannel.Result) {
-        if (pendingDocument != null || pendingPrivacy != null) {
+        if (pendingDocument != null || pendingPrivacy != null || streamActive()) {
             result.error("BUSY", "Another document operation is active", null)
             return
         }
@@ -106,10 +122,10 @@ class MainActivity : FlutterActivity() {
         }
         pendingDocument = result
         pendingBytes = payload?.copyOf()
-        pendingCode = when (call.method) { "photo" -> photoDocument; "audio" -> audioDocument; "write" -> createDocument; else -> openDocument }
+        pendingCode = when (call.method) { "photo" -> photoDocument; "audio" -> audioDocument; "streamPhoto" -> streamPhotoDocument; "streamAudio" -> streamAudioDocument; "write" -> createDocument; else -> openDocument }
         val intent = Intent(if (writing) Intent.ACTION_CREATE_DOCUMENT else Intent.ACTION_OPEN_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE)
-            .setType(when (pendingCode) { photoDocument -> "image/*"; audioDocument -> "audio/*"; createDocument -> "application/octet-stream"; else -> "*/*" })
+            .setType(when (pendingCode) { photoDocument, streamPhotoDocument -> "image/*"; audioDocument, streamAudioDocument -> "audio/*"; createDocument -> "application/octet-stream"; else -> "*/*" })
         if (writing) intent.putExtra(Intent.EXTRA_TITLE, "Navin-Journal.njr")
         try {
             startActivityForResult(intent, pendingCode)
@@ -180,6 +196,10 @@ class MainActivity : FlutterActivity() {
             reply.success(if (writing) false else null)
             return
         }
+        if (requestCode == streamPhotoDocument || requestCode == streamAudioDocument) {
+            openMediaStream(uri, requestCode == streamPhotoDocument, reply)
+            return
+        }
         try {
             executor.execute {
                 try {
@@ -212,6 +232,128 @@ class MainActivity : FlutterActivity() {
             pendingCode = 0
             payload?.fill(0)
             reply.error("DOCUMENT_UNAVAILABLE", "Document operation unavailable", null)
+        }
+    }
+
+    // QA stream bridge. No plaintext staging, caller path, persistent URI
+    // grant or whole-file byte array. Unknown declared lengths are rejected.
+    private fun closeStreamInput() {
+        try { streamInput?.close() } catch (_: Exception) {}
+        streamInput = null; streamLength = 0L; streamCount = 0L
+    }
+    private fun invalidateMediaStream() {
+        streamEpoch++
+        streamToken = null
+        try { executor.execute { closeStreamInput() } }
+        catch (_: RejectedExecutionException) {}
+    }
+    private fun openMediaStream(uri: Uri, photo: Boolean, reply: MethodChannel.Result) {
+        streamOpening = true
+        val epoch = streamEpoch
+        val token = UUID.randomUUID().toString()
+        try {
+            executor.execute {
+                try {
+                    val mime = contentResolver.getType(uri) ?: throw IllegalArgumentException()
+                    val ext = when (mime) {
+                        "image/jpeg" -> "jpg"; "image/png" -> "png"
+                        "audio/mpeg" -> "mp3"; "audio/mp4" -> "m4a"
+                        "audio/wav", "audio/x-wav" -> "wav"
+                        "audio/ogg" -> "ogg"; "audio/aac" -> "aac"
+                        else -> throw IllegalArgumentException()
+                    }
+                    require(photo == mime.startsWith("image/"))
+                    val size = contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                        val index = cursor.getColumnIndex(OpenableColumns.SIZE)
+                        if (index < 0 || !cursor.moveToFirst() || cursor.isNull(index)) -1L else cursor.getLong(index)
+                    } ?: -1L
+                    require(size in 1L..maxStreamMedia.toLong())
+                    closeStreamInput()
+                    val input = BufferedInputStream(contentResolver.openInputStream(uri)
+                        ?: throw IllegalStateException(), 32768)
+                    streamInput = input
+                    if (photo) {
+                        // Same-stream image bounds preflight; mark/reset is
+                        // capped at 1 MiB. Reject if the decoder exceeds it.
+                        input.mark(1024 * 1024)
+                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeStream(input, null, bounds)
+                        input.reset()
+                        require(bounds.outMimeType == mime && bounds.outWidth > 0 && bounds.outHeight > 0 &&
+                            bounds.outWidth.toLong() * bounds.outHeight <= 16000000L)
+                    }
+                    streamLength = size; streamCount = 0L
+                    handler.post {
+                        streamOpening = false
+                        if (pendingDocument === reply && streamEpoch == epoch) {
+                            pendingDocument = null; pendingCode = 0
+                            streamToken = token
+                            reply.success(mapOf("token" to token, "length" to size.toInt(),
+                                "mime" to mime, "name" to ((if (photo) "Photo." else "Audio.") + ext)))
+                        } else {
+                            if (pendingDocument === reply) {
+                                pendingDocument = null; pendingCode = 0
+                                reply.error("STREAM_CANCELLED", "Media selection cancelled", null)
+                            }
+                            invalidateMediaStream()
+                        }
+                    }
+                } catch (_: Exception) {
+                    closeStreamInput()
+                    handler.post {
+                        streamOpening = false
+                        if (pendingDocument === reply) {
+                            pendingDocument = null; pendingCode = 0
+                            reply.error("STREAM_UNAVAILABLE", "Media size or format not supported", null)
+                        }
+                    }
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            streamOpening = false; pendingDocument = null; pendingCode = 0
+            reply.error("STREAM_UNAVAILABLE", "Media stream unavailable", null)
+        }
+    }
+    private fun pullMediaStream(call: MethodCall, result: MethodChannel.Result) {
+        val token = call.argument<String>("token")
+        val maximum = call.argument<Int>("maximum")
+        if (token == null || token != streamToken || maximum == null ||
+            maximum !in 1..streamChunk || streamReading) {
+            result.error("STREAM_INVALID", "Media stream unavailable", null); return
+        }
+        streamReading = true
+        val epoch = streamEpoch
+        try {
+            executor.execute {
+                val buffer = ByteArray(maximum)
+                try {
+                    val input = streamInput ?: throw IllegalStateException()
+                    val n = input.read(buffer)
+                    if (n == 0 || (n < 0 && streamCount != streamLength) ||
+                        (n > 0 && streamCount + n > streamLength)) throw IllegalStateException()
+                    if (n > 0) streamCount += n
+                    val output = if (n < 0) ByteArray(0) else buffer.copyOf(n)
+                    if (n < 0) closeStreamInput()
+                    handler.post {
+                        streamReading = false
+                        if (streamEpoch == epoch && streamToken == token) {
+                            if (n < 0) streamToken = null
+                            result.success(output)
+                        } else result.error("STREAM_CANCELLED", "Media stream cancelled", null)
+                        output.fill(0)
+                    }
+                } catch (_: Exception) {
+                    closeStreamInput()
+                    handler.post {
+                        streamReading = false
+                        if (streamToken == token) streamToken = null
+                        result.error("STREAM_UNVERIFIED", "Media read not confirmed", null)
+                    }
+                } finally { buffer.fill(0) }
+            }
+        } catch (_: RejectedExecutionException) {
+            streamReading = false; invalidateMediaStream()
+            result.error("STREAM_UNAVAILABLE", "Media stream unavailable", null)
         }
     }
 
@@ -280,6 +422,7 @@ class MainActivity : FlutterActivity() {
         }
     }
     override fun onStop() {
+        if (streamActive()) invalidateMediaStream()
         stopAudio()
         super.onStop()
     }
@@ -301,7 +444,13 @@ class MainActivity : FlutterActivity() {
         mediaChannel = MethodChannel(messenger, "navin_journal/consumer_media_v1")
         mediaChannel?.setMethodCallHandler { call, result ->
             when(call.method) {
-                "photo", "audio" -> startDocument(call, result)
+                "photo", "audio", "streamPhoto", "streamAudio" -> startDocument(call, result)
+                "streamPull" -> pullMediaStream(call, result)
+                "streamClose" -> {
+                    val token = call.argument<String>("token")
+                    if (token != null && token == streamToken) invalidateMediaStream()
+                    result.success(null)
+                }
                 "play" -> startAudio(call, result)
                 "stop" -> { stopAudio(); result.success(null) }
                 else -> result.notImplemented()
@@ -439,6 +588,7 @@ class MainActivity : FlutterActivity() {
         pendingDocument?.error("DOCUMENT_UNAVAILABLE", "App closed during document operation", null)
         pendingDocument = null
         pendingCode = 0
+        invalidateMediaStream()
         executor.shutdown()
         super.onDestroy()
     }
