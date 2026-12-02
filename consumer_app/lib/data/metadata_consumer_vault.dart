@@ -74,6 +74,7 @@ class MetadataConsumerVault implements FirstRunPort {
     finally{_busy=false;}
   }
   Directory _active(Directory root)=>Directory(root.path+'/consumer-vault-v1');
+  File _eraseMarker(Directory root)=>File(root.path+'/consumer-metadata-erase-v3');
   File _reservation(Directory root)=>File(root.path+'/consumer-metadata-creation-v3');
   File _marker(Directory dir)=>File(dir.path+'/ready-v3');
   Directory _candidate(Directory root)=>Directory(root.path+'/consumer-metadata-restore-candidate-v3');
@@ -136,6 +137,7 @@ class MetadataConsumerVault implements FirstRunPort {
   @override
   Future<VaultPresence> inspect()=>_exclusive((root) async{
     final dir=_active(root);
+    if(!await _absent(_eraseMarker(root).path))return VaultPresence.recoveryPending;
     if(await _legacyRecoveryPending(root))return VaultPresence.recoveryPending;
     if(await _absent(dir.path)){
       if(!await _absent(_reservation(root).path)||await _restorePending(root))return VaultPresence.recoveryPending;
@@ -162,7 +164,7 @@ class MetadataConsumerVault implements FirstRunPort {
     // coordinator; don't silently accept unsupported values here.
     if(!request.valid||request.appearance!=JournalAppearance.system)throw ArgumentError('Unsupported setup');
     final dir=_active(root), reservation=_reservation(root);
-    if(_worker!=null||!await _absent(dir.path)||!await _absent(reservation.path)||
+    if(!await _absent(_eraseMarker(root).path)||_worker!=null||!await _absent(dir.path)||!await _absent(reservation.path)||
        await _legacyRecoveryPending(root)||await _restorePending(root))throw StateError('Existing or interrupted vault');
     await reservation.create(exclusive:true);
     await reservation.writeAsString('metadata-creation-approved-v3',flush:true);
@@ -206,7 +208,7 @@ class MetadataConsumerVault implements FirstRunPort {
   /// A failed publication retains evidence; never overwrite or auto-reset.
   Future<void> restoreFresh(Uint8List archive,String keyText)=>_exclusive((root) async{
     final dir=_active(root),candidate=_candidate(root),reservation=_restoreReservation(root);
-    if(_worker!=null||!await _absent(dir.path)||!await _absent(_reservation(root).path)||
+    if(!await _absent(_eraseMarker(root).path)||_worker!=null||!await _absent(dir.path)||!await _absent(_reservation(root).path)||
        await _legacyRecoveryPending(root)||await _restorePending(root))throw StateError('Existing or interrupted vault');
     final key=RecoveryKey.parse(keyText.trim());
     MetadataStorageWorker? opened;
@@ -244,6 +246,48 @@ class MetadataConsumerVault implements FirstRunPort {
       finally{dbKey.destroy();}
     }finally{raw.fillRange(0,raw.length,0);}
   }
+
+  /// Called only from root navigation, with no editor or modal operation.
+  Future<void> suspend()=>_exclusive((root) async{
+    final current=_worker;
+    if(current==null)return;
+    if(current.busy||current.requiresReopen)throw StateError('Journal operation unresolved');
+    await current.close();
+    _worker=null;
+  });
+
+  /// QA-only erase engine. Explicit native credential authorization is
+  /// supplied by the host via the one-shot retirement callback. Failure
+  /// leaves a blocking marker; no automatic retry or creation.
+  Future<void> eraseLocalVault(Future<bool> Function(List<String>) retire)=>_exclusive((root) async{
+    final current=_worker,dir=_active(root),marker=_eraseMarker(root);
+    if(current==null||current.busy||current.requiresReopen||!await _absent(marker.path)||
+      await _legacyRecoveryPending(root)||!await _absent(_candidate(root).path)||!await _validLayout(dir)){
+      throw StateError('Vault not eligible for erase');
+    }
+    await _verify(current);
+    final envelope=await _keys(dir).readEnvelope();
+    final aliases=envelope.slots.map((s)=>s.alias).toList(growable:false);
+    final reservations=[_reservation(root),_restoreReservation(root)];
+    for(final file in reservations){
+      final kind=await _type(file.path);
+      if(kind!=FileSystemEntityType.file&&kind!=FileSystemEntityType.notFound)throw StateError('Unexpected recovery state');
+    }
+    await marker.create(exclusive:true);
+    await marker.writeAsString('approved-local-erase-v3',flush:true);
+    await current.close();
+    _worker=null;
+    if(!await retire(aliases))throw StateError('Key retirement not confirmed');
+    // Known app-private layout only; no provider documents, no unrelated files.
+    if(!await _validLayout(dir))throw StateError('Unexpected vault layout');
+    await dir.delete(recursive:true);
+    for(final file in reservations){if(await _type(file.path)==FileSystemEntityType.file)await file.delete();}
+    if(!await _absent(dir.path)||await _restorePending(root)||!await _absent(_reservation(root).path)){
+      throw StateError('Local removal not confirmed');
+    }
+    await marker.delete();
+    if(!await _absent(marker.path))throw StateError('Erase completion unconfirmed');
+  });
 
   Future<void> close() async{
     if(_busy||(_worker?.busy??false))throw StateError('Journal busy');

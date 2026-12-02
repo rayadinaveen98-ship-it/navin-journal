@@ -1,6 +1,8 @@
 package com.navinjournal.navin_journal_consumer
 
 import android.app.Activity
+import android.app.KeyguardManager
+import java.security.KeyStore
 import android.content.Intent
 import android.net.Uri
 import android.graphics.BitmapFactory
@@ -31,6 +33,48 @@ class MainActivity : FlutterActivity() {
     private var preferencesChannel: MethodChannel? = null
     private var backupChannel: MethodChannel? = null
     private var mediaChannel: MethodChannel? = null
+    private var privacyChannel: MethodChannel? = null
+    private var pendingPrivacy: MethodChannel.Result? = null
+    private var privacyAction: String? = null
+    private val privacyRequest = 8305
+    // In-process, single-use erase authorization. Never persist approval.
+    private var eraseAuthorized = false
+    private fun privacyPrefs() = getSharedPreferences("journal_privacy_v1", MODE_PRIVATE)
+    private fun beginCredential(action: String, reply: MethodChannel.Result) {
+        if (pendingPrivacy != null || pendingDocument != null) {
+            reply.error("BUSY", "Another operation is active", null); return
+        }
+        eraseAuthorized = false
+        val manager = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
+        if (!manager.isDeviceSecure) {
+            reply.error("NO_CREDENTIAL", "Set a device screen lock first", null); return
+        }
+        val intent = manager.createConfirmDeviceCredentialIntent("Navin Journal", "Confirm your device screen lock")
+        if (intent == null) {
+            reply.error("AUTH_UNAVAILABLE", "Device authentication unavailable", null); return
+        }
+        pendingPrivacy = reply; privacyAction = action
+        try { startActivityForResult(intent, privacyRequest) }
+        catch (_: Exception) {
+            pendingPrivacy = null; privacyAction = null
+            reply.error("AUTH_UNAVAILABLE", "Device authentication unavailable", null)
+        }
+    }
+    private fun finishCredential(resultCode: Int) {
+        val reply = pendingPrivacy ?: return
+        val action = privacyAction
+        pendingPrivacy = null; privacyAction = null
+        if (resultCode != Activity.RESULT_OK) { reply.success(false); return }
+        if (action == "enable" || action == "disable") {
+            val value = action == "enable"
+            if (!privacyPrefs().edit().putBoolean("startupLock", value).commit() ||
+                privacyPrefs().getBoolean("startupLock", false) != value) {
+                reply.error("PREFS_UNCONFIRMED", "Lock setting not confirmed", null); return
+            }
+        }
+        if (action == "erase") eraseAuthorized = true
+        reply.success(true)
+    }
     private var audioPlayer: MediaPlayer? = null
     private var audioSource: MemoryAudio? = null
     private var pendingDocument: MethodChannel.Result? = null
@@ -116,6 +160,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == privacyRequest) { finishCredential(resultCode); return }
         if (requestCode != pendingCode) return
         val reply = pendingDocument ?: return
         val payload = pendingBytes
@@ -256,6 +301,38 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+        privacyChannel = MethodChannel(messenger, "navin_journal/consumer_privacy_v1")
+        privacyChannel?.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "read" -> result.success(privacyPrefs().getBoolean("startupLock", false))
+                "unlock", "enable", "disable", "erase" -> beginCredential(call.method, result)
+                "cancelErase" -> { eraseAuthorized = false; result.success(null) }
+                "retireVaultKeys" -> {
+                    if (!eraseAuthorized) {
+                        result.error("AUTH_REQUIRED", "Deletion requires confirmation", null)
+                    } else {
+                        eraseAuthorized = false
+                        val aliases = call.arguments as? List<*>
+                        try {
+                            require(aliases != null && aliases.isNotEmpty() && aliases.size <= 2 &&
+                                aliases.all { it is String && Regex("nj-v1-[a-f0-9]{32}-g[1-9][0-9]*").matches(it) })
+                            val ids = aliases.map { (it as String).substring(6,38) }.toSet()
+                            require(ids.size == 1 && aliases.distinct().size == aliases.size)
+                            val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                            for (item in aliases) {
+                                val alias = item as String
+                                if (store.containsAlias(alias)) store.deleteEntry(alias)
+                                check(!store.containsAlias(alias))
+                            }
+                            result.success(true)
+                        } catch (_: Exception) {
+                            result.error("ERASE_UNCONFIRMED", "Key retirement not confirmed", null)
+                        }
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
         preferencesChannel = MethodChannel(messenger, "navin_journal/consumer_preferences_v1")
         preferencesChannel?.setMethodCallHandler { call, result ->
             if (call.method !in setOf("read", "write")) {
@@ -346,6 +423,9 @@ class MainActivity : FlutterActivity() {
         preferencesChannel?.setMethodCallHandler(null)
         backupChannel?.setMethodCallHandler(null)
         mediaChannel?.setMethodCallHandler(null)
+        privacyChannel?.setMethodCallHandler(null)
+        pendingPrivacy?.error("AUTH_UNAVAILABLE", "App closed during authentication", null)
+        pendingPrivacy = null; privacyAction = null; eraseAuthorized = false
         stopAudio()
         pendingBytes?.fill(0)
         pendingBytes = null

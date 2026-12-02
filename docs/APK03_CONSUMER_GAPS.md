@@ -52,3 +52,5 @@ Build/analyze harness staged; prioritize critical storage checks before expandin
 2026-12-01: saved-entry photo/audio import, bounded encrypted attachments, readback, photo preview and memory-only native playback source staged. Editor inline attachments, captions, recording, gallery, deletion, native playback/decoder tests and archive capacity scaling remain open. No runtime tests.
 
 2026-12-01: eligible trashed page/journal logical permanent deletion and attachment removal staged; conflict-receipt and cross-journal historical dependencies refuse deletion. Explicit confirmation and readback. Full-vault erase, app lock/biometric and flash erasure not implemented. Tests authored, not run.
+
+2026-12-02: native device-credential startup/manual UI gate and explicitly confirmed local-vault erase source staged. Key retirement limited to envelope aliases, not all historical/orphan keys; interrupted erase blocks new setup. No automatic background lock, biometric-bound key policy, crash-resume or physical erasure proof; native tests pending. No deletion executed.

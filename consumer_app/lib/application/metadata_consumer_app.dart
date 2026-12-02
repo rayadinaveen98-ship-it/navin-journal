@@ -5,6 +5,9 @@ import '../design/journal_theme.dart';
 import '../first_run/first_run_controller.dart';
 import '../first_run/first_run_gate.dart';
 import '../settings/local_preferences.dart';
+import '../settings/metadata_privacy.dart';
+import '../settings/deletion_confirmation.dart';
+import '../design/journal_components.dart';
 import '../recovery/backup_service.dart';
 import '../recovery/backup_screen.dart';
 import '../recovery/fresh_restore_screen.dart';
@@ -21,15 +24,61 @@ class _MetadataConsumerAppState extends State<MetadataConsumerApp>{
   late final _vault=MetadataConsumerVault.android();
   late final _controller=FirstRunController(_vault);
   final _preferences=PreferencesController(AndroidPreferencesPort());
-  @override void initState(){super.initState();unawaited(_preferences.reload());}
+  final _privacy=StartupPrivacy(AndroidPrivacyPort());
+  bool _transition=false;
+  @override void initState(){super.initState();unawaited(_preferences.reload());unawaited(_privacy.load());}
+
+  Future<void> _openPrivacy(BuildContext context) async {
+    if(_transition||_vault.worker.busy||_vault.worker.requiresReopen)return;
+    final action=await showDialog<String>(context:context,builder:(ctx)=>SimpleDialog(
+      title:const Text('Privacy and local data'),children:[
+        SimpleDialogOption(onPressed:()=>Navigator.pop(ctx,'toggle'),
+          child:Text(_privacy.enabled==true?'Turn off startup lock':'Enable startup lock')),
+        if(_privacy.enabled==true)SimpleDialogOption(onPressed:()=>Navigator.pop(ctx,'lock'),child:const Text('Lock now')),
+        SimpleDialogOption(onPressed:()=>Navigator.pop(ctx,'erase'),child:const Text('Erase local journal data')),
+      ]));
+    if(!mounted||!context.mounted||action==null||_transition)return;
+    if(action=='toggle'){
+      final ok=await _privacy.change(_privacy.enabled!=true);
+      if(mounted&&context.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content:Text(ok?'Startup lock setting saved.':_privacy.notice??'No confirmed change.')));
+      return;
+    }
+    if(action=='erase'){
+      final ok=await confirmPermanentDeletion(context,subject:'all local journal data',
+        detail:'All journals, pages, versions, attachments and local profile will be removed from this device, along with the recorded wrapping keys. Display preferences and separately exported backups remain.');
+      if(!ok||!mounted||!context.mounted)return;
+      try{if(!await _privacy.port.authenticate('erase'))return;}
+      catch(_){if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Device confirmation unavailable. No erase started.')));return;}
+    }
+    if(!mounted)return;
+    setState(()=>_transition=true);
+    // Unmount root destinations before closing the storage worker.
+    await WidgetsBinding.instance.endOfFrame;
+    try{
+      if(action=='lock'){
+        await _vault.suspend();
+        _privacy.lock();
+      }else if(action=='erase'){
+        await _vault.eraseLocalVault(_privacy.port.retireKeys);
+
+      }
+    }catch(_){
+      // FirstRunGate reinspects durable state, including incomplete erase.
+      // Do not report success. Durable state decides the next screen.
+    }finally{
+      if(action=='erase'){try{await _privacy.port.cancelErase();}catch(_){}}
+      if(mounted)setState(()=>_transition=false);
+    }
+  }
   @override void dispose(){
-    _controller.dispose();_preferences.dispose();
+    _controller.dispose();_preferences.dispose();_privacy.dispose();
     // Android process owns the vault/lease. Do not force-close a pending
     // mutation from widget disposal. Explicit session and lock lifecycle
     // remains a release gate.
     super.dispose();
   }
-  @override Widget build(BuildContext context)=>ListenableBuilder(listenable:_preferences,builder:(context,_)=>
+  @override Widget build(BuildContext context)=>ListenableBuilder(listenable:Listenable.merge([_preferences,_privacy]),builder:(context,_)=>
     MaterialApp(title:'Navin Journal',debugShowCheckedModeBanner:false,
       theme:JournalTheme.light(readingSize:_preferences.value.textSize),
       darkTheme:JournalTheme.dark(readingSize:_preferences.value.textSize),
@@ -38,9 +87,11 @@ class _MetadataConsumerAppState extends State<MetadataConsumerApp>{
         final media=MediaQuery.of(context);
         return MediaQuery(data:media.copyWith(disableAnimations:media.disableAnimations||_preferences.value.reduceMotion),child:child!);
       },
-      home:FirstRunGate(controller:_controller,allowPersonalization:true,allowAppearance:false,
+      home:_transition?const Scaffold(body:Center(child:CircularProgressIndicator())):
+        !_privacy.allowed?MetadataLockedScreen(privacy:_privacy):
+        FirstRunGate(controller:_controller,allowPersonalization:true,allowAppearance:false,
         restorePage:(_)=>FreshRestoreScreen(restore:_vault.restoreFresh,documents:AndroidBackupDocuments()),
-        home:(context)=>MetadataConsumerHome(worker:_vault.worker,preferences:_preferences,
+        home:(context)=>MetadataConsumerHome(worker:_vault.worker,preferences:_preferences,openPrivacy:_openPrivacy,
           openBackup:(ctx) async {await Navigator.push(ctx,MaterialPageRoute(builder:(_)=>BackupScreen(
             service:MetadataBackupService(_vault.worker,AndroidBackupDocuments()))));}))));
 }

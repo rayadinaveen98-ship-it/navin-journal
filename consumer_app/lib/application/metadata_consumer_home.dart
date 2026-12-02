@@ -18,10 +18,11 @@ import 'metadata_today_model.dart';
 /// Navigation is held during an active worker call; retry after it settles.
 class MetadataConsumerHome extends StatefulWidget {
   const MetadataConsumerHome({super.key,required this.worker,required this.preferences,
-    this.openBackup});
+    this.openBackup,this.openPrivacy});
   final MetadataStorageWorker worker;
   final PreferencesController preferences;
   final Future<void> Function(BuildContext)? openBackup;
+  final Future<void> Function(BuildContext)? openPrivacy;
   @override State<MetadataConsumerHome> createState()=>_MetadataConsumerHomeState();
 }
 class _MetadataConsumerHomeState extends State<MetadataConsumerHome>{
@@ -56,6 +57,8 @@ class _MetadataConsumerHomeState extends State<MetadataConsumerHome>{
   @override Widget build(BuildContext context){
     final p=JournalPalette.of(context);
     return Scaffold(appBar:AppBar(title:Text(_profile?'Your space':'Navin Journal'),actions:[
+      if(widget.openPrivacy!=null)IconButton(tooltip:'Privacy and local data',icon:const Icon(Icons.shield_outlined),
+        onPressed:_switching||widget.worker.busy?null:()=>widget.openPrivacy!(context)),
       if(_profile)IconButton(tooltip:'Back to journal',onPressed:_switching?null:()=>unawaited(_select(_destination)),icon:const Icon(Icons.close))
       else IconButton(tooltip:'Profile and settings',onPressed:_switching?null:()=>unawaited(_select(_destination,profile:true)),
         icon:CircleAvatar(radius:18,backgroundColor:p.subtle,foregroundColor:p.action,child:const Icon(Icons.person_outline,size:21))),

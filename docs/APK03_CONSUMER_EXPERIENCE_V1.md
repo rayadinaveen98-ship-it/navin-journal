@@ -100,3 +100,5 @@ A first genuinely usable Android phone/tablet journal: first launch to unrestric
 2026-12-01: saved-page photo/audio picker, encrypted attachment persistence and preview/playback source connected. Limits retained. No CI or APK; native runtime and remaining media/QA gates open.
 
 2026-12-01: eligible permanent deletion from Trash and saved attachment removal staged, with explicit confirmation, dependency guards and readback. Full-vault erase and app lock remain open; no runtime QA or APK.
+
+2026-12-02: optional device credential startup/manual gate and local-vault erase source staged. Explicit confirmation, idle worker/key retirement, blocked interrupted state. Not biometric-bound; native compile, power-loss/resume and physical device verification pending. No CI or APK.
