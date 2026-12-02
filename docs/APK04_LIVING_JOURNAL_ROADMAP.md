@@ -1,0 +1,33 @@
+# APK 04 — The Living Journal Edition
+
+Status: R01 approved direction and baseline recorded. R02–R10 pending. No implementation or testing implied by this brief.
+
+## Product promise
+Your life, quietly unfolding. A personal journal that feels owned, not administered. Improve the existing experience, with a consistent editorial and tactile design. Preserve successful writing, saving, journal management and onboarding behavior. No unrelated AI companion, gamification, social or monetization expansion.
+
+## Design guardrails (R02 approval package)
+Preserve approved Still Pages and Midnight Archive palettes and Folded Page emblem geometry. Strengthen physical book craftsmanship through restrained cloth/paper texture, spine and ribbon, page margins and editorial dates. Use a consistent design system across all routes, not decorative effects isolated to a home screen. Keep accessible contrast, 48dp controls, scalable text, reduced motion and English/Telugu support. Bundle font assets only after confirming license, coverage and offline behavior. Do not use textures behind editable text that reduce readability. No UI mockup counts as implementation or physical verification.
+
+Three signature moments to specify during R02: an opening book, a quiet writing desk, and memories presented as pages of a personal archive. Screen-level specifications and motion acceptance targets must precede changes. Use the existing flows as functional invariants.
+
+## Requirements and acceptance
+| Stage | Deliverable | Acceptance |
+|---|---|---|
+| R01 | Preserve APK03 and founder feedback | Exact tested SHA, artifact metadata, separate development branch, no main changes |
+| R02 | Cohesive art direction and component/motion contract | Founder review; consistent typography/materials/spacing/color, distinctive signature moments; no screen behavior regression |
+| R03 | Signature launch | 3.4 s normal fresh launch, smooth opening plus brand reveal; not replay on picker/auth/keyboard return; respect reduced motion; lock gate remains authoritative; no exposure of private content |
+| R04 | Refine existing screens | Welcome, onboarding, setup, Today, library, writer/reader, Memories, Discover, profile and settings share the design; working navigation/edit/save flows stay intact; phone/tablet screenshots and accessibility review at QA |
+| R05 | Scalable media | At least 50 MiB per attachment (52,428,800 bytes), original supported photo/audio import, bounded streaming, encrypted blob lifecycle, disk-space and failure handling, safe legacy migration, complete authenticated backup/restore; no cap-only change |
+| R06 | Real Google authentication | Google identity with explicit authorization for cloud storage, existing local journal linking without reset, sign-in/out and account isolation; no password collection or fake account screen; owner config required |
+| R07 | Cloud data lifecycle | Encrypted automatic sync, periodic backup, manual backup, verified restore, separate local/cloud/account deletion, conflict copies, offline queue, retry and quota behavior, two-device and wrong-account tests |
+| R08 | Reliability | Durable draft recovery, interrupted-operation reconciliation, migration, unknown ACK recovery and privacy lock lifecycle; no silent data loss |
+| R09 | Integrated quality review | Verify exact candidate performance, accessibility, security, migration/rollback and device behavior; record residual blockers |
+| R10 | Consolidated QA and APK04 | Exact-head analysis/tests/native debug build, artifact digest, physical-device founder review; stable promotion requires explicit approval |
+
+## Technical decisions still to review
+Existing V4 snapshot limits 6 MiB encoded payload, 2 MiB/media, 25 attachments. Full snapshot validation per mutation is incompatible with large media. Propose per-blob authenticated encryption with versioned manifest, streamed IO, commit/rollback protocol, orphan cleanup and archive format version; retain V2/V3/V4 restore compatibility. Do not increase limits until migration and recovery are designed.
+
+Proposed Google architecture: device-local encrypted storage remains authoritative while offline; Google identity is distinct from Drive authorization and recovery key custody. User-owned Drive storage is the preferred candidate, not a finalized provider implementation. Assess API terms, quotas, cost, credentials, app verification and background scheduling before external setup; obtain approval before paid service or major architecture decisions. Google sign-in alone must not unlock encrypted cloud data on an arbitrary device. No credentials or secrets in the public repository.
+
+## Work rules
+Source stage first; one consolidated QA run once founder approves build, with targeted failure investigation. No claims of test success, actual screenshots or release without evidence. New feature branch only. Existing APK03 acceptance blockers remain open, including safe upgrade, private-data clearance and physical testing. Scope changes require approval. Keep exact source and decisions auditable.
