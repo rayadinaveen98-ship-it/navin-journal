@@ -268,6 +268,34 @@ class NativeRestorePublisher {
     }
   }
 
+  /// R05 isolated media publication. Caller owns an exclusive vault lease
+  /// and an independently authenticated stage inside a private directory.
+  /// Never replaces an existing file or cleans up an uncertain publication.
+  Future<void> publishMediaFile({
+    required File staging, required File destination,
+    void Function(String checkpoint)? injectFailure,
+  }) async {
+    final source=staging.absolute.path,target=destination.absolute.path;
+    final parent=destination.parent.absolute.path;
+    if(source==target||staging.parent.absolute.path!=parent||
+      await FileSystemEntity.type(parent,followLinks:false)!=FileSystemEntityType.directory||
+      await FileSystemEntity.type(source,followLinks:false)!=FileSystemEntityType.file||
+      await FileSystemEntity.type(target,followLinks:false)!=FileSystemEntityType.notFound){
+      throw const NativeRestorePublicationUnavailable();
+    }
+    _sync(source);
+    _sync(parent,directory:true);
+    injectFailure?.call('before_media_noreplace');
+    final from=source.toNativeUtf8(),to=target.toNativeUtf8();
+    try{
+      if(_rename(_atFdcwd,from,_atFdcwd,to,_renameNoreplace)!=0){
+        throw const NativeRestorePublicationUnavailable();
+      }
+    }finally{calloc.free(from);calloc.free(to);}
+    injectFailure?.call('after_media_noreplace');
+    _sync(parent,directory:true);
+  }
+
   void _sync(String path, {bool directory = false}) {
     final nativePath = path.toNativeUtf8();
     int fd = -1;
