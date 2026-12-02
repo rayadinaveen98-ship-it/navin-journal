@@ -34,6 +34,7 @@ import 'streaming_media_archive.dart';
 import 'staged_product_restore.dart' show ProductRestoreRejected;
 
 import 'cloud_inbound.dart';
+import 'cloud_dispatcher.dart';
 import 'cloud_object_codec.dart';
 import 'cloud_operation_codec.dart';
 
@@ -45,6 +46,7 @@ part 'media_archive_fixture_store.dart';
 part 'cloud_vault_preparation.dart';
 part 'cloud_vault_inbound.dart';
 part 'cloud_vault_local_capture.dart';
+part 'cloud_vault_dispatch.dart';
 
 class JournalConflict implements Exception {
   const JournalConflict();

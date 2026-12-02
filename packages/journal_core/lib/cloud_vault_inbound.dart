@@ -2,7 +2,7 @@ part of 'journal_vault.dart';
 
 /// R07-D3b2 isolated rich-edit receiver. The entire schema-5 fixture is
 /// frozen outside reviewed fixture transactions. Pending local captures
-/// block incoming writes to that target; exact own-echo support is pending.
+/// block competing incoming writes; verified exact own echoes retire captures.
 /// No live drafts, creation, move, deletion or media support.
 class CloudVaultInboundFixture implements CloudInboundStore {
   CloudVaultInboundFixture({required this.path,required this.key,required this.media,
@@ -36,7 +36,7 @@ class CloudVaultInboundFixture implements CloudInboundStore {
       final r=db.select('SELECT * FROM cloud_inbox_receipt WHERE sequence=?',[cursor]).single;
       last=CloudApplyReceipt(sequence:cursor,head:r['head'] as int,
         operationId:r['operation_id'] as String,digest:r['digest'] as String,
-        targetId:r['target_id'] as String,revision:r['revision'] as int,kind:CloudApplyKind.applied);
+        targetId:r['target_id'] as String,revision:r['revision'] as int,kind:CloudApplyKind.values.byName(r['kind'] as String));
     }
     final result=CloudInboundCheckpoint(namespace:namespace,cursor:cursor,highWater:head,last:last);
     if(!result.validFor(namespace))throw const CloudInboundRejected();
@@ -128,12 +128,51 @@ class CloudVaultInboundFixture implements CloudInboundStore {
         if(!_same(expected,current)||db.select('SELECT sequence FROM cloud_inbox_receipt WHERE operation_id=?',[h.operationId]).isNotEmpty){
           throw const CloudInboundRejected();
         }
-        // Do not latch a conflict before exact own-echo handling exists.
-        // A pending local operation must be reconciled by the next stage.
-        if(db.select('SELECT operation_id FROM cloud_local_capture WHERE target_id=? OR operation_id=?',
-          [h.targetId,h.operationId]).isNotEmpty)throw const CloudInboundRejected();
+        final captures=db.select('SELECT * FROM cloud_local_capture WHERE target_id=? OR operation_id=?',
+          [h.targetId,h.operationId]);
         final blocked=db.select('SELECT * FROM cloud_inbox_blocked');
-        if(blocked.isNotEmpty){
+        if(captures.isNotEmpty){
+          // Only a previously independently confirmed, byte-exact local
+          // operation at the matching global feed sequence may be retired.
+          // Competing changes stay pending for explicit conflict handling.
+          if(captures.length!=1||blocked.isNotEmpty||change==null)throw const CloudInboundRejected();
+          final capture=captures.single;
+          if(capture['operation_id']!=h.operationId||capture['target_id']!=h.targetId||
+            capture['digest']!=operation.digest||capture['wire']!=wire||
+            capture['dispatch_state']!='confirmed'||capture['remote_sequence']!=row.sequence||
+            capture['base_revision']!=h.expectedRevision)throw const CloudInboundRejected();
+          final mapping=db.select('SELECT * FROM cloud_entry_map WHERE target_id=?',[h.targetId]).single;
+          final id=mapping['entry_id'] as String,version=mapping['local_version'] as int;
+          final old=MetadataFixtureStore._entryRow(db,id,version);
+          final snapshot=MetadataFixtureStore._capture(db);
+          await MetadataFixtureStore._validate(snapshot);
+          final content=_content(old,MetadataFixtureStore._annotation(snapshot,id,version));
+          final desired={for(final field in content.keys)field:change[field]};
+          final prior=db.select('SELECT * FROM revisions WHERE entry_id=? AND version=?',[id,version-1]).single;
+          if(await _digest(content)!=await _digest(desired)||
+            await _digest(_content(prior,MetadataFixtureStore._annotation(snapshot,id,version-1)))!=change['baseDigest']){
+            throw const CloudInboundRejected();
+          }
+          final history=db.select('SELECT COALESCE(SUM(length(CAST(wire AS BLOB))),0) AS bytes FROM cloud_inbox_receipt').single['bytes'] as int;
+          if(history+wireLength>16*1024*1024)throw const CloudInboundRejected();
+          const writes=[('cloud_entry_map','UPDATE'),('cloud_inbox_receipt','INSERT'),
+            ('cloud_checkpoint','UPDATE'),('cloud_local_capture','DELETE')];
+          for(final (table,op) in writes){_unfreeze(db,table,op,true);}
+          db.execute('UPDATE cloud_entry_map SET remote_revision=? WHERE target_id=? AND remote_revision=? AND local_version=?',
+            [h.expectedRevision+1,h.targetId,h.expectedRevision,version]);
+          if(db.updatedRows!=1)throw const CloudInboundRejected();
+          db.execute('INSERT INTO cloud_inbox_receipt VALUES(?,?,?,?,?,?,?,?)',
+            [row.sequence,row.head,h.operationId,operation.digest,h.targetId,h.expectedRevision+1,wire,'ownEcho']);
+          db.execute('UPDATE cloud_checkpoint SET cursor=?,head=? WHERE singleton=1 AND cursor=?',
+            [row.sequence,row.head,current.cursor]);
+          if(db.updatedRows!=1)throw const CloudInboundRejected();
+          db.execute('DELETE FROM cloud_local_capture WHERE operation_id=? AND digest=?',[h.operationId,operation.digest]);
+          if(db.updatedRows!=1)throw const CloudInboundRejected();
+          for(final (table,op) in writes){_refreeze(db,table,op,true);}
+          if(_checkpoint(db).last?.matches(row,operation)!=true)throw const CloudInboundRejected();
+          injectFailure?.call('after_echo_before_commit');
+          kind=CloudApplyKind.ownEcho;
+        }else if(blocked.isNotEmpty){
           final previous=blocked.single;
           if(previous['sequence']!=row.sequence||previous['operation_id']!=h.operationId||
             previous['digest']!=operation.digest||previous['wire']!=wire||
@@ -179,7 +218,7 @@ class CloudVaultInboundFixture implements CloudInboundStore {
             db.execute('UPDATE cloud_entry_map SET local_version=?,remote_revision=? WHERE target_id=? AND local_version=? AND remote_revision=?',
               [next,h.expectedRevision+1,h.targetId,version,h.expectedRevision]);
             if(db.updatedRows!=1)throw const CloudInboundRejected();
-            db.execute('INSERT INTO cloud_inbox_receipt VALUES(?,?,?,?,?,?,?)',[row.sequence,row.head,h.operationId,operation.digest,h.targetId,h.expectedRevision+1,wire]);
+            db.execute('INSERT INTO cloud_inbox_receipt VALUES(?,?,?,?,?,?,?,?)',[row.sequence,row.head,h.operationId,operation.digest,h.targetId,h.expectedRevision+1,wire,'applied']);
             db.execute('UPDATE cloud_checkpoint SET cursor=?,head=? WHERE singleton=1 AND cursor=?',[row.sequence,row.head,current.cursor]);
             if(db.updatedRows!=1)throw const CloudInboundRejected();
             for(final (table,op) in journalWrites){_refreeze(db,table,op,false);}

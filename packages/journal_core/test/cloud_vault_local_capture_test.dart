@@ -5,6 +5,7 @@ import 'package:navin_journal_core/journal_vault.dart';
 import 'package:navin_journal_core/chunked_media_codec.dart';
 import 'package:navin_journal_core/encrypted_media_store.dart';
 import 'package:navin_journal_core/cloud_inbound.dart';
+import 'package:navin_journal_core/cloud_dispatcher.dart';
 import 'package:navin_journal_core/cloud_object_codec.dart';
 import 'package:navin_journal_core/cloud_operation_codec.dart';
 import 'package:navin_journal_encrypted_spike/encrypted_journal_spike.dart';
@@ -18,6 +19,21 @@ class Feed implements CloudFeedPort{
   final SealedCloudOperation op;
   @override Future<CloudFeedRow> next(CloudNamespace namespace,int after)async=>
     CloudFeedRow(head:1,sequence:1,operation:op);
+}
+class DispatchPort implements CloudDispatchPort{
+  bool committed=false,offline=false,loseAck=false,wrong=false,neverCommit=false;
+  int commits=0,revision=0,sequence=1;
+  @override Future<List<CloudObjectRef>> ensureObjects(SealedCloudOperation op)async=>op.header.objects;
+  @override Future<void> commit(SealedCloudOperation op)async{
+    commits++;if(!neverCommit){committed=true;revision=op.header.expectedRevision+1;}
+    if(loseAck)throw StateError('fixture');
+  }
+  @override Future<CloudLookup> lookup(SealedCloudOperation op)async{
+    if(offline)throw StateError('fixture');
+    return CloudLookup(operationId:op.header.operationId,digest:op.digest,
+      vaultId:ns.vaultId,epoch:wrong?2:ns.epoch,targetId:op.header.targetId,
+      revision:revision,confirmed:committed,sequence:committed?sequence:null);
+  }
 }
 void main(){
   late Directory root;
@@ -86,4 +102,62 @@ void main(){
     expect(await open().readCapture(id,secret),isNull);
     expect((await inspect())['metadata']['entries'][0]['version'],1);
   });
+  test('dispatch lost ACK then exact ordered own echo retires capture without rewriting',()async{
+    final op=await save(),port=DispatchPort()..loseAck=true;
+    final bridge=CloudVaultDispatchFixture(capture:open(),port:port);
+    expect(await bridge.step(id,secret),CloudDispatchResult.verified);
+    expect(port.commits,1);
+    expect(await bridge.step(id,secret),CloudDispatchResult.verified);
+    expect(port.commits,1);
+    expect((await open().readCapture(id,secret))!.digest,op.digest);
+    final c=CloudInboundCoordinator(namespace:ns,feed:Feed(op),
+      store:CloudVaultInboundFixture(path:path,key:key,media:media,namespace:ns),recoverySecret:secret);
+    try{expect(await c.step(),CloudInboundResult.ownEcho);}finally{c.close();}
+    final state=await inspect();
+    expect(state['metadata']['entries'][0]['version'],2);
+    expect(state['metadata']['revisions'],hasLength(1));
+    expect(state['mappings'][0]['remote_revision'],1);
+    expect(state['checkpoint']['cursor'],1);
+    expect(await open().readCapture(id,secret),isNull);
+    expect((await CloudVaultInboundFixture(path:path,key:key,media:media,namespace:ns).readCheckpoint()).last!.kind,CloudApplyKind.ownEcho);
+  });
+  test('offline or wrong identity lookup never dispatches',()async{
+    await save();
+    final port=DispatchPort()..offline=true;
+    final bridge=CloudVaultDispatchFixture(capture:open(),port:port);
+    expect(await bridge.step(id,secret),CloudDispatchResult.uncertain);
+    port.offline=false;port.wrong=true;
+    expect(await bridge.step(id,secret),CloudDispatchResult.uncertain);
+    expect(port.commits,0);expect(await open().readCapture(id,secret),isNotNull);
+  });
+  test('bounded unchanged-base attempts pause and retain exact capture',()async{
+    final op=await save(),port=DispatchPort()..neverCommit=true;
+    for(var i=0;i<5;i++){
+      final bridge=CloudVaultDispatchFixture(capture:open(),port:port);
+      expect(await bridge.step(id,secret),i==4?CloudDispatchResult.paused:CloudDispatchResult.retryDeferred);
+    }
+    expect(await CloudVaultDispatchFixture(capture:open(),port:port).step(id,secret),CloudDispatchResult.paused);
+    expect(port.commits,5);expect((await open().readCapture(id,secret))!.digest,op.digest);
+  });
+  test('competing remote revision prevents commit and preserves saved local data',()async{
+    await save();
+    final port=DispatchPort()..revision=1;
+    expect(await CloudVaultDispatchFixture(capture:open(),port:port).step(id,secret),CloudDispatchResult.conflict);
+    expect(port.commits,0);expect(await open().readCapture(id,secret),isNotNull);
+    expect((await inspect())['metadata']['entries'][0]['body'],'తెలుగు new');
+  });
+  test('echo precommit fault rolls back receipt and capture removal',()async{
+    final op=await save();
+    expect(await CloudVaultDispatchFixture(capture:open(),port:DispatchPort()).step(id,secret),CloudDispatchResult.verified);
+    final c=CloudInboundCoordinator(namespace:ns,feed:Feed(op),
+      store:CloudVaultInboundFixture(path:path,key:key,media:media,namespace:ns,
+        injectFailure:(p){if(p=='after_echo_before_commit')throw StateError('fixture');}),recoverySecret:secret);
+    try{expect(await c.step(),CloudInboundResult.uncertain);}finally{c.close();}
+    expect(await open().readCapture(id,secret),isNotNull);
+    expect((await inspect())['checkpoint']['cursor'],0);
+    final retry=CloudInboundCoordinator(namespace:ns,feed:Feed(op),
+      store:CloudVaultInboundFixture(path:path,key:key,media:media,namespace:ns),recoverySecret:secret);
+    try{expect(await retry.step(),CloudInboundResult.ownEcho);}finally{retry.close();}
+  });
+
 }

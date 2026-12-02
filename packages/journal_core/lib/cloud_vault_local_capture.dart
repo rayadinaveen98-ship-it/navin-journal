@@ -1,8 +1,8 @@
 part of 'journal_vault.dart';
 
 /// R07-D3b3a: atomic local rich-edit capture in the SAME encrypted
-/// schema-5 fixture database. Pending records are not a dispatched queue.
-/// No live writer, repeated offline edits, server ACK or own echo yet.
+/// schema-5 fixture database. Dispatch is handled by the separate fixture
+/// bridge; no live writer or repeated unresolved offline edits.
 /// Caller owns exclusive vault lease and supplies a new random operation
 /// ID before saving; on unknown ACK use readCapture, never reseal/retry.
 class CloudVaultLocalCaptureFixture {
@@ -115,7 +115,7 @@ class CloudVaultLocalCaptureFixture {
         db.execute('UPDATE cloud_entry_map SET local_version=? WHERE target_id=? AND local_version=? AND remote_revision=?',
           [next,target,expectedLocalVersion,base]);
         if(db.updatedRows!=1)throw const CloudInboundRejected();
-        db.execute('INSERT INTO cloud_local_capture VALUES(?,?,?,?,?,?)',[operationId,target,next,base,operation.digest,wire]);
+        db.execute('INSERT INTO cloud_local_capture(operation_id,target_id,local_version,base_revision,digest,wire) VALUES(?,?,?,?,?,?)',[operationId,target,next,base,operation.digest,wire]);
         for(final (table,op) in journalWrites){_helper._refreeze(db,table,op,false);}
         for(final (table,op) in cloudWrites){_helper._refreeze(db,table,op,true);}
         await MetadataFixtureStore._validate(MetadataFixtureStore._capture(db));
