@@ -135,6 +135,8 @@ export interface GatewayBackend {
   finalize(uid:string,r:Reservation):Promise<unknown>;
   commit(uid:string,op:Awaited<ReturnType<typeof parseOperation>>):Promise<unknown>;
   lookup(uid:string,op:Awaited<ReturnType<typeof parseOperation>>):Promise<unknown>;
+  getDownload(uid:string,scope:Scope,object:string):Promise<unknown>;
+  feed(uid:string,scope:Scope,after:number):Promise<unknown>;
 }
 export class CloudGatewayCore {
   constructor(private readonly identity:IdentityVerifier,private readonly db:GatewayBackend){}
@@ -183,6 +185,35 @@ export class CloudGatewayCore {
     const op=await parseOperation(input),uid=await this.uid(bearer,op.header,"commit");
     return this.db.commit(uid,op);
   }
+  async download(bearer:string,scope:Scope,object:string,index:number|"manifest"){
+    const s={vault:hex(scope.vault,32),epoch:integer(scope.epoch,1,2147483647)};
+    const uid=await this.uid(bearer,s,"download");
+    const r=parseReservation(await this.db.getDownload(uid,s,hex(object,32)));
+    check(r.vault===s.vault&&r.epoch===s.epoch&&r.object===object);
+    const expected=reservedPath(r,index);
+    const bytes=await this.db.readExact(expected.path,expected.length);
+    check(bytes.length===expected.length&&await sha256(bytes)===expected.digest);
+    check(await this.db.authorize(uid,s));
+    return bytes;
+  }
+  async feed(bearer:string,input:unknown){
+    const q=record(input,["vault","epoch","after"]);
+    const s={vault:hex(q.vault,32),epoch:integer(q.epoch,1,2147483647)};
+    const after=integer(q.after,0,4096);
+    const uid=await this.uid(bearer,s,"feed");
+    const result=record(await this.db.feed(uid,s,after),["head","sequence","operation"]);
+    const head=integer(result.head,after,4096);
+    const sequence=integer(result.sequence,after,head);
+    if(result.operation===null)check(head===after&&sequence===after);
+    else {
+      check(sequence===after+1);
+      const op=await parseOperation(result.operation);
+      check(op.header.vault===s.vault&&op.header.epoch===s.epoch);
+    }
+    check(await this.db.authorize(uid,s));
+    return result;
+  }
+
   async lookup(bearer:string,input:unknown){
     const op=await parseOperation(input),uid=await this.uid(bearer,op.header,"lookup");
     return this.db.lookup(uid,op);

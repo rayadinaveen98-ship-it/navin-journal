@@ -5,18 +5,15 @@ insert into nj_cloud_private.enrollment(uid,slot) values ('fixture-a',1),('fixtu
 insert into public.nj_cloud_vault(vault_id,owner_uid) values
  ('11111111111111111111111111111111','fixture-a'),('22222222222222222222222222222222','fixture-b');
 set local role authenticated;
-select set_config('request.jwt.claims',
- '{"iss":"https://securetoken.google.com/navin-journal","aud":"navin-journal","role":"authenticated","sub":"fixture-a","email_verified":true,"firebase":{"sign_in_provider":"google.com"}}',true);
 do $$ begin
- if (select count(*) from public.nj_cloud_vault)<>1 then raise exception 'owner RLS failed'; end if;
- if exists(select 1 from public.nj_cloud_vault where owner_uid='fixture-b') then raise exception 'cross account read'; end if;
- if has_function_privilege(current_user,'public.nj_cloud_commit(text,text,integer,text,text,integer,text,jsonb,bytea)','EXECUTE') then raise exception 'client commit allowed'; end if;
+ if has_table_privilege(current_user,'public.nj_cloud_vault','SELECT') or
+    has_table_privilege(current_user,'public.nj_cloud_head','SELECT') or
+    has_table_privilege(current_user,'public.nj_cloud_operation','SELECT') then raise exception 'direct metadata read allowed'; end if;
+ if has_function_privilege(current_user,'public.nj_cloud_feed(text,text,integer,bigint)','EXECUTE') or
+    has_function_privilege(current_user,'public.nj_cloud_get_download(text,text,integer,text)','EXECUTE') or
+    has_function_privilege(current_user,'public.nj_cloud_commit(text,text,integer,text,text,integer,text,jsonb,bytea)','EXECUTE') then
+    raise exception 'client privileged RPC allowed'; end if;
  if has_table_privilege(current_user,'public.nj_cloud_operation','INSERT') then raise exception 'client insert allowed'; end if;
-end $$;
-select set_config('request.jwt.claims',
- '{"iss":"https://securetoken.google.com/other","aud":"other","role":"authenticated","sub":"fixture-a","email_verified":true,"firebase":{"sign_in_provider":"google.com"}}',true);
-do $$ begin
- if exists(select 1 from public.nj_cloud_vault) then raise exception 'foreign issuer read'; end if;
 end $$;
 reset role;
 set local role service_role;

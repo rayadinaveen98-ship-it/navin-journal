@@ -32,7 +32,8 @@ Deno.test("wrong identity denied, ambiguous upload accepted only after exact rea
     async createOnly(){throw new Error("unknown upload outcome");},
     async readExact(){return correct?bytes:new Uint8Array(29);},
     async recordReadback(){receipts++;},async finalize(){return {};},
-    async commit(){return {};},async lookup(){return {};}
+    async commit(){return {};},async lookup(){return {};},
+    async getDownload(){return r;},async feed(){return {head:0,sequence:0,operation:null};}
   });
   await rejects(()=>g.upload("Bearer fixture",scope,object,0,body(bytes)));
   allowed=true;correct=false;

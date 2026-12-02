@@ -68,7 +68,8 @@ alter table public.nj_cloud_operation enable row level security;
 revoke all on all tables in schema nj_cloud_private from public, anon, authenticated;
 revoke all on public.nj_cloud_vault, public.nj_cloud_head, public.nj_cloud_operation from public, anon, authenticated;
 -- No authenticated direct SQL writes. Service role is never in the APK.
-grant select on public.nj_cloud_vault, public.nj_cloud_head, public.nj_cloud_operation to authenticated;
+-- R07-C3: gateway-only reads too; retain RLS policies as defense in depth.
+-- Direct reads would bypass persistent gateway bandwidth limits.
 grant select, insert, update on public.nj_cloud_vault, public.nj_cloud_head, public.nj_cloud_operation to service_role;
 grant select, insert, update on all tables in schema nj_cloud_private to service_role;
 
@@ -325,7 +326,9 @@ create table nj_cloud_private.request_budget (
   minute_count integer not null check(minute_count between 0 and 60),
   month_window date not null,
   month_count integer not null check(month_count between 0 and 4000),
-  month_uploads integer not null check(month_uploads between 0 and 128)
+  month_uploads integer not null check(month_uploads between 0 and 128),
+  month_downloads integer not null check(month_downloads between 0 and 32),
+  month_feeds integer not null check(month_feeds between 0 and 128)
 );
 alter table nj_cloud_private.request_budget enable row level security;
 revoke all on nj_cloud_private.request_budget from public,anon,authenticated;
@@ -342,25 +345,29 @@ grant execute on function public.nj_cloud_authorize(text,text,integer) to servic
 
 create function public.nj_cloud_consume_rate(p_uid text,p_action text)
 returns boolean language plpgsql security invoker set search_path='' as $$
-declare m bigint; mo date; b nj_cloud_private.request_budget%rowtype; uploads integer;
+declare m bigint; mo date; b nj_cloud_private.request_budget%rowtype; uploads integer; downloads integer; feeds integer;
 begin
-  if p_action is null or p_action not in ('reserve','upload','finalize','commit','lookup') then return false; end if;
+  if p_action is null or p_action not in ('reserve','upload','finalize','commit','lookup','download','feed') then return false; end if;
   -- Lock enrollment row to serialize initial insert and updates across workers.
   perform 1 from nj_cloud_private.enrollment where uid=p_uid and enabled for update;
   if not found then return false; end if;
   m:=floor(extract(epoch from clock_timestamp())/60)::bigint;
   mo:=date_trunc('month',clock_timestamp() at time zone 'UTC')::date;
-  insert into nj_cloud_private.request_budget(uid,minute_window,minute_count,month_window,month_count,month_uploads)
-    values(p_uid,m,0,mo,0,0) on conflict(uid) do nothing;
+  insert into nj_cloud_private.request_budget(uid,minute_window,minute_count,month_window,month_count,month_uploads,month_downloads,month_feeds)
+    values(p_uid,m,0,mo,0,0,0,0) on conflict(uid) do nothing;
   select * into b from nj_cloud_private.request_budget where uid=p_uid for update;
   -- Clock moving backwards must not create new allowance.
   if m<b.minute_window or mo<b.month_window then return false; end if;
   if m>b.minute_window then b.minute_count:=0; end if;
-  if mo>b.month_window then b.month_count:=0; b.month_uploads:=0; end if;
+  if mo>b.month_window then b.month_count:=0; b.month_uploads:=0; b.month_downloads:=0; b.month_feeds:=0; end if;
   uploads:=case when p_action='upload' then 1 else 0 end;
-  if b.minute_count>=60 or b.month_count>=4000 or b.month_uploads+uploads>128 then return false; end if;
+  downloads:=case when p_action='download' then 1 else 0 end;
+  feeds:=case when p_action='feed' then 1 else 0 end;
+  if b.minute_count>=60 or b.month_count>=4000 or b.month_uploads+uploads>128 or
+    b.month_downloads+downloads>32 or b.month_feeds+feeds>128 then return false; end if;
   update nj_cloud_private.request_budget set minute_window=m,minute_count=b.minute_count+1,
-    month_window=mo,month_count=b.month_count+1,month_uploads=b.month_uploads+uploads where uid=p_uid;
+    month_window=mo,month_count=b.month_count+1,month_uploads=b.month_uploads+uploads, month_downloads=b.month_downloads+downloads,
+    month_feeds=b.month_feeds+feeds where uid=p_uid;
   return true;
 end $$;
 revoke all on function public.nj_cloud_consume_rate(text,text) from public,anon,authenticated;
@@ -382,5 +389,50 @@ begin
 end $$;
 revoke all on function public.nj_cloud_get_reservation(text,text,integer,text) from public,anon,authenticated;
 grant execute on function public.nj_cloud_get_reservation(text,text,integer,text) to service_role;
+
+
+-- Only verified immutable objects may be returned to an authorized owner.
+-- The gateway validates digest/length again after reading Storage.
+create function public.nj_cloud_get_download(p_uid text,p_vault text,p_epoch integer,p_object text)
+returns jsonb language plpgsql security invoker set search_path='' as $$
+declare v public.nj_cloud_vault%rowtype; o nj_cloud_private.object_reservation%rowtype;
+begin
+  select * into v from public.nj_cloud_vault where vault_id=p_vault for update;
+  if not found or v.owner_uid is distinct from p_uid or not v.active or v.epoch is distinct from p_epoch
+    or not exists(select 1 from nj_cloud_private.enrollment where uid=p_uid and enabled) then
+    raise exception 'cloud unavailable' using errcode='42501';
+  end if;
+  select * into o from nj_cloud_private.object_reservation
+    where vault_id=p_vault and epoch=p_epoch and object_id=p_object and verified;
+  if not found then raise exception 'download unavailable'; end if;
+  return jsonb_build_object('vault',o.vault_id,'epoch',o.epoch,'object',o.object_id,
+    'manifestLength',o.manifest_length,'manifestDigest',o.manifest_digest,'parts',o.parts);
+end $$;
+revoke all on function public.nj_cloud_get_download(text,text,integer,text) from public,anon,authenticated;
+grant execute on function public.nj_cloud_get_download(text,text,integer,text) to service_role;
+
+-- One bounded operation per page, sequence and head read under the same
+-- vault lock. No arbitrary filters, limit or history table access.
+create function public.nj_cloud_feed(p_uid text,p_vault text,p_epoch integer,p_after bigint)
+returns jsonb language plpgsql security invoker set search_path='' as $$
+declare v public.nj_cloud_vault%rowtype; o public.nj_cloud_operation%rowtype;
+begin
+  select * into v from public.nj_cloud_vault where vault_id=p_vault for update;
+  if not found or v.owner_uid is distinct from p_uid or not v.active or v.epoch is distinct from p_epoch
+    or not exists(select 1 from nj_cloud_private.enrollment where uid=p_uid and enabled) then
+    raise exception 'cloud unavailable' using errcode='42501';
+  end if;
+  if p_after is null or p_after<0 or p_after>v.commit_seq then raise exception 'invalid cursor'; end if;
+  if p_after=v.commit_seq then
+    return jsonb_build_object('head',v.commit_seq,'sequence',p_after,'operation',null);
+  end if;
+  select * into o from public.nj_cloud_operation where vault_id=p_vault and epoch=p_epoch and commit_seq=p_after+1;
+  if not found then raise exception 'sequence gap'; end if;
+  return jsonb_build_object('head',v.commit_seq,'sequence',o.commit_seq,'operation',
+    jsonb_build_object('header',o.header,'sha256',o.digest,'ciphertext',
+      replace(encode(o.ciphertext,'base64'),chr(10),'')));
+end $$;
+revoke all on function public.nj_cloud_feed(text,text,integer,bigint) from public,anon,authenticated;
+grant execute on function public.nj_cloud_feed(text,text,integer,bigint) to service_role;
 
 commit;

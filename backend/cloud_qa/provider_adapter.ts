@@ -78,6 +78,12 @@ export class SupabaseGatewayBackend implements GatewayBackend{
     return this.rpc("nj_cloud_commit",{...this.scope(uid,h),p_operation:h.operation,p_target:h.target,
       p_base:h.base,p_digest:op.digest,p_header:h,p_ciphertext:bytes});
   }
+  async getDownload(uid:string,s:Scope,object:string){
+    return this.rpc("nj_cloud_get_download",{...this.scope(uid,s),p_object:object});
+  }
+  async feed(uid:string,s:Scope,after:number){
+    return this.rpc("nj_cloud_feed",{...this.scope(uid,s),p_after:after});
+  }
   async lookup(uid:string,op:Operation){
     const h=op.header;
     return this.rpc("nj_cloud_lookup",{...this.scope(uid,h),p_operation:h.operation,p_target:h.target,p_digest:op.digest});

@@ -93,3 +93,5 @@ R07-C1 (2026-12-02): source draft of Supabase QA schema/RLS, service-only reserv
 R07-C2a (2026-12-02): gateway validation core and mock checks staged, SQL atomic lookup and combined logical quota draft. Actual hosted adapter, verified Firebase revocation, per-part receipt SQL, persistent rate limits, isolated DB/transport validation next C2b. No service created or CI triggered.
 
 R07-C2b (2026-12-02): provider adapter source and SQL persistent per-part receipts, finalize and rate limits staged; two mock tests and transactional SQL fixture authored, not run. No live auth, HTTP host, database or Storage deployed. Remaining provider readiness and download boundary before R07-D; no billing.
+
+R07-C3 (2026-12-02): HTTP/download/feed contract and deployment gate staged, SQL direct client reads revoked to route through request budget; one HTTP mock test authored, not run. R07-C draft source scope staged, live backend blocked on runtime/identity/isolated database and transport verification. Next R07-D provider-neutral sync/merge engine; no service creation or CI.
